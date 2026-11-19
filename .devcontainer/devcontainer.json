@@ -1,0 +1,14 @@
+{
+  "name": "IntelliForm",
+  "image": "mcr.microsoft.com/devcontainers/python:3.11",
+  "postCreateCommand": "pip install -r requirements-dev.txt",
+  "forwardPorts": [8501, 8000],
+  "portsAttributes": {
+    "8501": { "label": "Streamlit Lab" },
+    "8000": { "label": "FastAPI" }
+  },
+  "customizations": {
+    "codespaces": { "openFiles": ["README.md"] },
+    "vscode": { "extensions": ["ms-python.python", "ms-toolsai.jupyter"] }
+  }
+}

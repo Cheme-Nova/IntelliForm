@@ -1,0 +1,35 @@
+cff-version: 1.2.0
+message: "If you use IntelliForm, please cite the paper below."
+title: "IntelliForm"
+type: software
+authors:
+  - family-names: Makani
+    given-names: Shehan S.
+    orcid: "https://orcid.org/0009-0005-6746-308X"
+    affiliation: "ChemeNova LLC"
+license: MIT
+repository-code: "https://github.com/Cheme-Nova/IntelliForm"
+url: "https://chemenova.com/intelliform/"
+identifiers:
+  - type: doi
+    value: 10.5281/zenodo.20724435
+    description: "Zenodo archive"
+keywords:
+  - chemical formulation
+  - multi-objective optimization
+  - NSGA-III
+  - surrogate modeling
+  - cheminformatics
+  - RDKit
+preferred-citation:
+  type: article
+  title: "From Benchmark to Production: A Surrogate-Assisted Multi-Objective Optimization Framework for Industrial Chemical Formulation at Scale"
+  authors:
+    - family-names: Makani
+      given-names: Shehan S.
+      orcid: "https://orcid.org/0009-0005-6746-308X"
+  journal: "Digital Discovery"
+  publisher:
+    name: "Royal Society of Chemistry"
+  year: 2026
+  doi: 10.1039/D6DD00112B

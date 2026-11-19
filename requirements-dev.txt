@@ -1,0 +1,16 @@
+# Lean dependency set for tests, CI and the devcontainer.
+# Skips the heavy optional stacks (chemprop/torch, botorch, graphiti, brightway2),
+# which IntelliForm falls back from when they are not installed.
+numpy>=1.24.0
+pandas>=2.0.0
+scipy>=1.11.0
+scikit-learn>=1.3.0
+rdkit>=2023.9.1
+pymoo>=0.6.0
+pulp>=2.7.0,<4
+streamlit>=1.32.0
+plotly>=5.18.0
+fastapi>=0.115.0
+python-dotenv>=1.0.0
+requests>=2.31.0
+pytest>=8.0
