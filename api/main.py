@@ -530,6 +530,9 @@ class CarbonPassportRequest(BaseModel):
     blend: Dict[str, Any]
     batch_kg: float = 500.0
     product_name: str = "IntelliForm Formulation"
+    cn_code: Optional[str] = None            # EU Combined Nomenclature code, drives CBAM scope
+    production_site: Optional[str] = None
+    production_country: Optional[str] = None
 
 class SDSRequest(BaseModel):
     blend: Dict[str, Any]
@@ -569,6 +572,9 @@ def export_carbon_passport(req: CarbonPassportRequest):
             req.blend, db,
             product_name=req.product_name,
             batch_kg=req.batch_kg,
+            cn_code=req.cn_code,
+            production_site=req.production_site,
+            production_country=req.production_country,
         )
         return {"json": passport_to_json(passport)}
     except Exception as e:

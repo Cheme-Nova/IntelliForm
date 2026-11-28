@@ -438,6 +438,54 @@ def _generate_blockchain_hash(data: dict) -> str:
 
 # ── Main entry point ──────────────────────────────────────────────────────────
 
+# ── CBAM scope (Regulation (EU) 2023/956, Annex I) ───────────────────────────
+# CBAM covers only these goods, identified by CN code. Everything else —
+# including surfactants, food additives, cosmetics and most specialty
+# chemicals — is outside scope, so no CBAM declaration or carbon price applies.
+CBAM_CN_PREFIXES: Dict[str, str] = {
+    "2523": "cement", "250700": "cement (calcined kaolinic clays)",
+    "2716": "electricity",
+    "2808": "fertilisers (nitric acid)", "2814": "fertilisers (ammonia)",
+    "283421": "fertilisers (potassium nitrate)", "3102": "fertilisers (nitrogenous)",
+    "3105": "fertilisers (mixed)",
+    "260112": "iron & steel (agglomerated ores)", "72": "iron & steel", "7301": "iron & steel",
+    "7302": "iron & steel", "7303": "iron & steel", "7304": "iron & steel", "7305": "iron & steel",
+    "7306": "iron & steel", "7307": "iron & steel", "7308": "iron & steel", "7309": "iron & steel",
+    "7310": "iron & steel", "7311": "iron & steel", "7318": "iron & steel", "7326": "iron & steel",
+    "76": "aluminium",
+    "28041000": "hydrogen",
+}
+
+
+def _cbam_scope(cn_code: Optional[str], blend: Dict[str, float], db: pd.DataFrame) -> Tuple[bool, Optional[str], str]:
+    """Return (applicable, cn_code_used, explanation)."""
+    if cn_code:
+        code = "".join(ch for ch in str(cn_code) if ch.isdigit())
+        if code.startswith("310560"):
+            return False, cn_code, f"CN {cn_code} is excluded from CBAM Annex I."
+        for prefix, sector in CBAM_CN_PREFIXES.items():
+            if code.startswith(prefix):
+                return True, cn_code, f"CN {cn_code} is in CBAM scope ({sector})."
+        return False, cn_code, f"CN {cn_code} is outside CBAM scope (Annex I covers cement, iron & steel, aluminium, fertilisers, electricity and hydrogen)."
+    # No CN code given: flag likely CBAM fertilisers (mineral nitrogen / compound,
+    # CN 2808, 2814, 3102, 3105). Potassic (3104), organic (3101), sulphate- and
+    # silicate-based fertilisers are outside Annex I, so match on N chemistry.
+    n_keys = ("urea", "ammonium", "ammonia", "nitrate", "nitric acid")
+    try:
+        fn = db.set_index("Ingredient")["Function"]
+        fert = sum(pct for ing, pct in blend.items()
+                   if ing in fn.index and "fertili" in str(fn[ing]).lower()
+                   and any(k in ing.lower() for k in n_keys))
+    except Exception:
+        fert = 0.0
+    total = sum(blend.values()) or 1.0
+    if fert / total >= 0.5:
+        return True, None, ("Product is mainly fertiliser — likely CBAM-covered (CN 3102/3105). "
+                            "Confirm the CN code before filing.")
+    return False, None, ("Outside CBAM scope: Annex I of Regulation (EU) 2023/956 covers cement, iron & steel, "
+                         "aluminium, fertilisers, electricity and hydrogen. Embedded emissions shown for voluntary disclosure only.")
+
+
 def generate_carbon_passport(
     blend: Dict[str, float],
     db: pd.DataFrame,
@@ -447,6 +495,9 @@ def generate_carbon_passport(
     manufacturing_process: str = "default",
     grid_region: str = "US",
     supplier_regions: Optional[Dict[str, str]] = None,
+    cn_code: Optional[str] = None,
+    production_site: Optional[str] = None,
+    production_country: Optional[str] = None,
 ) -> CarbonPassport:
     """
     Generate a full Carbon Passport for a formulation batch.
@@ -565,14 +616,19 @@ def generate_carbon_passport(
 
     # ── CBAM declaration ──────────────────────────────────────────────────────
     n_bw = sum(1 for e in ingredient_emissions if e.bw_computed)
+    cbam_ok, cn_used, cbam_note = _cbam_scope(cn_code, blend, db)
+    site    = production_site or os.getenv("INTELLIFORM_PRODUCTION_SITE") or "Not specified"
+    country = production_country or os.getenv("INTELLIFORM_PRODUCTION_COUNTRY") or "Not specified"
     cbam_data = {
         "cbam_regulation":                   "EU 2023/956",
-        "cn_code":                           "3402",
+        "cbam_applicable":                   cbam_ok,
+        "scope_note":                        cbam_note,
+        "cn_code":                           cn_used,
         "embedded_emissions_tco2e_per_tonne": round(total_pcf, 4),
         # CBAM embedded emissions cannot net off avoided emissions
         "net_emissions_tco2e_per_tonne":      round(total_pcf, 4),
-        "production_site":                   "ChemRich LLC, NJ, USA",
-        "production_country":                "US",
+        "production_site":                   site,
+        "production_country":                country,
         "reporting_period":                  datetime.now().strftime("%Y"),
         "methodology":                       (
             "ISO 14067:2018 + GHG Protocol Product Standard + "
@@ -584,7 +640,8 @@ def generate_carbon_passport(
         "lca_database":                      lca_database,
         "bw_computed_ingredients":           n_bw,
         "verification_status":               "Self-declared (third-party verification recommended)",
-        "carbon_price_applicable":           round(total_pcf * 50, 2),
+        # Indicative CBAM certificate cost (EUR/t product at 50 EUR/tCO2e) — only for covered goods
+        "carbon_price_applicable":           round(total_pcf * 50, 2) if cbam_ok else None,
     }
 
     # ── Reduction opportunities ───────────────────────────────────────────────
@@ -666,7 +723,7 @@ def generate_carbon_passport(
         # Grade the reportable footprint. ISO 14067:2018 does not allow avoided
         # emissions to be deducted from a PCF, so they must not improve the grade.
         carbon_intensity_grade=_carbon_intensity_grade(total_pcf),
-        cbam_applicable=True,
+        cbam_applicable=cbam_ok,
         cbam_declaration_data=cbam_data,
         iso_14067_compliant=True,
         methodology=methodology,
