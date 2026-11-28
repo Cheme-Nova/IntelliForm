@@ -56,12 +56,16 @@ BRIGHTWAY_OK = False
 _bw2data     = None
 _bw2calc     = None
 
-try:
-    import bw2data as _bw2data
-    import bw2calc as _bw2calc
-    BRIGHTWAY_OK = True
-except ImportError:
-    pass
+# INTELLIFORM_DISABLE_BRIGHTWAY=1 forces the built-in emission factors and skips
+# importing Brightway entirely. Building the Brightway proxy LCA database peaks at
+# ~610 MB, which crashes small hosts (Render free tier = 512 MB).
+if os.getenv("INTELLIFORM_DISABLE_BRIGHTWAY", "0").lower() not in {"1", "true", "yes"}:
+    try:
+        import bw2data as _bw2data
+        import bw2calc as _bw2calc
+        BRIGHTWAY_OK = True
+    except ImportError:
+        pass
 
 _BW_PROJECT        = "intelliform_lca"
 _BW_PROXY_DB       = "intelliform_proxy"
