@@ -67,7 +67,7 @@ neo4j>=5.14.0
 brightway2>=2.4
 
 # Optimization
-pulp>=2.7.0
+pulp>=2.7.0,<4
 pymoo>=0.6.0                # NSGA-III Pareto; falls back to weighted-sum if unavailable
 
 # Visualization
