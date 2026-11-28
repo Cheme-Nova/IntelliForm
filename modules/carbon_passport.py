@@ -569,7 +569,8 @@ def generate_carbon_passport(
         "cbam_regulation":                   "EU 2023/956",
         "cn_code":                           "3402",
         "embedded_emissions_tco2e_per_tonne": round(total_pcf, 4),
-        "net_emissions_tco2e_per_tonne":      round(net_pcf, 4),
+        # CBAM embedded emissions cannot net off avoided emissions
+        "net_emissions_tco2e_per_tonne":      round(total_pcf, 4),
         "production_site":                   "ChemRich LLC, NJ, USA",
         "production_country":                "US",
         "reporting_period":                  datetime.now().strftime("%Y"),
@@ -662,7 +663,9 @@ def generate_carbon_passport(
         top_emission_ingredient=top_ing,
         top_emission_pct=round(top_pct, 1),
         vs_industry_average=round(vs_avg, 2),
-        carbon_intensity_grade=_carbon_intensity_grade(net_pcf),
+        # Grade the reportable footprint. ISO 14067:2018 does not allow avoided
+        # emissions to be deducted from a PCF, so they must not improve the grade.
+        carbon_intensity_grade=_carbon_intensity_grade(total_pcf),
         cbam_applicable=True,
         cbam_declaration_data=cbam_data,
         iso_14067_compliant=True,
@@ -706,6 +709,9 @@ def passport_to_json(passport: CarbonPassport) -> str:
             "total_pcf_kgco2eq_per_kg":         passport.total_pcf,
             "avoided_emissions_kgco2eq_per_kg": passport.avoided_emissions,
             "net_pcf_kgco2eq_per_kg":           passport.net_pcf,
+            "net_pcf_note": ("Illustrative only. Avoided emissions are reported separately and are not "
+                             "deductible under ISO 14067:2018; total_pcf is the reportable footprint "
+                             "and the basis of the grade."),
             "carbon_intensity_grade":           passport.carbon_intensity_grade,
             "vs_industry_average":              passport.vs_industry_average,
         },

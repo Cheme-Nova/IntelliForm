@@ -1614,7 +1614,7 @@ with t_carbon:
             if passport:
                 pg1, pg2, pg3, pg4, pg5 = st.columns(5)
                 pg1.metric("Total PCF",    f"{passport.total_pcf:.3f} kgCO₂eq/kg")
-                pg2.metric("Net PCF",      f"{passport.net_pcf:.3f}")
+                pg2.metric("Net PCF (illustrative)", f"{passport.net_pcf:.3f}")
                 pg3.metric("Grade",        passport.carbon_intensity_grade)
                 pg4.metric("vs Industry",  f"{passport.vs_industry_average:.2f}×")
                 pg5.metric("Avoided",      f"{passport.avoided_emissions:.3f}")
