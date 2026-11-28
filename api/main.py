@@ -224,8 +224,12 @@ def optimize_pareto(req: ParetoRequest):
         )
         result = run_pareto_optimization(
             filtered_db, max_cost, min_bio, min_perf,
-            n_gen=int(os.getenv("INTELLIFORM_PARETO_N_GEN", "40")),
-            pop_size=int(os.getenv("INTELLIFORM_PARETO_POP", "40")),
+            n_gen=int(os.getenv("INTELLIFORM_PARETO_N_GEN", "100")),
+            pop_size=int(os.getenv("INTELLIFORM_PARETO_POP", "50")),
+            vertical=vertical,
+            target_function=req.target_function,
+            exclude_ingredients=req.exclude_ingredients,
+            max_single_ingredient_pct=req.max_single_ingredient_pct,
         )
         return _serialize(result)
     except Exception as e:

@@ -48,6 +48,8 @@ class ParetoResult:
     n_solutions: int
     backend: str                       # "nsga3" | "weighted_sum" | "pulp_fallback"
     error_msg: Optional[str] = None
+    notes: List[str] = field(default_factory=list)   # constraints applied, pool info
+    pool_size: Optional[int] = None
 
 
 # ── NSGA-III backend (pymoo) ──────────────────────────────────────────────────
@@ -59,11 +61,19 @@ def _run_nsga3(
     min_perf: float,
     n_gen: int = 200,
     pop_size: int = 100,
+    group_bounds: Optional[List[Tuple[str, np.ndarray, float]]] = None,
+    ingredient_caps: Optional[np.ndarray] = None,
 ) -> Optional[ParetoResult]:
     """
     Run NSGA-III multi-objective optimization via pymoo.
     Returns None if pymoo is not installed.
+
+    group_bounds:    [(label, 0/1 mask over ingredients, max fraction)] —
+                     e.g. vertical function upper bounds (Food Preservative ≤ 0.3%).
+    ingredient_caps: per-ingredient max fraction (np.inf = uncapped), e.g.
+                     regulatory limits such as sodium nitrite ≤ 200 ppm.
     """
+    group_bounds = group_bounds or []
     try:
         from pymoo.algorithms.moo.nsga3 import NSGA3
         from pymoo.core.problem import Problem
@@ -82,12 +92,16 @@ def _run_nsga3(
     bios   = np.array([idx.loc[nm, "Bio_based_pct"]      for nm in names])
     perfs  = np.array([idx.loc[nm, "Performance_Score"]  for nm in names])
 
+    capped_idx = (np.where(np.isfinite(ingredient_caps))[0]
+                  if ingredient_caps is not None else np.array([], dtype=int))
+    n_extra = len(group_bounds) + len(capped_idx)
+
     class FormulationProblem(Problem):
         def __init__(self):
             super().__init__(
                 n_var=n,
                 n_obj=3,
-                n_ieq_constr=3,
+                n_ieq_constr=3 + n_extra,
                 xl=np.zeros(n),
                 xu=np.ones(n),
             )
@@ -108,8 +122,14 @@ def _run_nsga3(
             g2 = (min_bio  - TOLS) - (X_norm @ bios)
             g3 = (min_perf - TOLS) - (X_norm @ perfs)
 
+            G = [g1, g2, g3]
+            for _label, mask, ub in group_bounds:
+                G.append(X_norm @ mask - ub)
+            for j in capped_idx:
+                G.append(X_norm[:, j] - ingredient_caps[j])
+
             out["F"] = np.column_stack([f1, f2, f3])
-            out["G"] = np.column_stack([g1, g2, g3])
+            out["G"] = np.column_stack(G)
 
     class SparseSampling(Sampling):
         """Seed the population with sparse blends (a handful of active
@@ -122,11 +142,13 @@ def _run_nsga3(
         much closer to realistic, manufacturable, constraint-satisfying
         blends."""
         def _do(self, problem, n_samples, **kwargs):
+            rng = np.random.default_rng(42)   # reproducible initial population
             X = np.zeros((n_samples, problem.n_var))
+            lo = min(3, problem.n_var)
             for i in range(n_samples):
-                k = np.random.randint(3, min(12, problem.n_var) + 1)
-                active = np.random.choice(problem.n_var, size=k, replace=False)
-                X[i, active] = np.random.random(k)
+                k = int(rng.integers(lo, min(12, problem.n_var) + 1))
+                active = rng.choice(problem.n_var, size=k, replace=False)
+                X[i, active] = rng.random(k)
             return X
 
     ref_dirs = get_reference_directions("das-dennis", 3, n_partitions=6)
@@ -171,6 +193,13 @@ def _run_nsga3(
             for j in kept
         }
         renorm = x_norm[kept] / kept_sum
+        # Renormalizing the kept ingredients can push a capped ingredient or a
+        # bounded function group over its limit — drop such solutions.
+        full = np.zeros(n); full[kept] = renorm
+        if any(float(full @ mask) > ub + 0.02 for _l, mask, ub in group_bounds):
+            continue
+        if any(full[j] > ingredient_caps[j] * 1.5 + 0.001 for j in capped_idx):
+            continue
         c = float(renorm @ costs[kept])
         b = float(renorm @ bios[kept])
         p = float(renorm @ perfs[kept])
@@ -180,8 +209,15 @@ def _run_nsga3(
             bio_pct=round(b, 1),
             perf_score=round(p, 1),
             eco_score=None,
-            solution_id=i,
+            solution_id=len(solutions),
         ))
+
+    if not solutions:
+        return ParetoResult(
+            success=False, frontier=[], recommended=None,
+            n_solutions=0, backend="nsga3",
+            error_msg="NSGA-III found no solutions within the function/regulatory limits — try relaxing constraints."
+        )
 
     recommended = _topsis_select(solutions)
 
@@ -324,13 +360,16 @@ def _topsis_select(solutions: List[ParetoSolution]) -> Optional[ParetoSolution]:
         for s in solutions
     ], dtype=float)
 
-    # Normalize
-    norms = np.linalg.norm(matrix, axis=0)
-    norms[norms == 0] = 1
-    normed = matrix / norms
+    # Min-max normalize each criterion so cost (which spans a wide range) does
+    # not dominate bio%/performance (which span a few points). Vector
+    # normalization previously made TOPSIS pick the cheapest blend almost
+    # every time, even when it had the worst performance.
+    span = matrix.max(axis=0) - matrix.min(axis=0)
+    span[span == 0] = 1
+    normed = (matrix - matrix.min(axis=0)) / span
 
-    # Weights: cost 40%, bio 30%, perf 30%
-    w = np.array([0.40, 0.30, 0.30])
+    # Equal weights: balanced trade-off across cost, bio%, performance
+    w = np.array([1/3, 1/3, 1/3])
     weighted = normed * w
 
     # Ideal best: min cost, max bio, max perf
@@ -347,6 +386,78 @@ def _topsis_select(solutions: List[ParetoSolution]) -> Optional[ParetoSolution]:
 
 # ── Public interface ──────────────────────────────────────────────────────────
 
+# ── Functional / regulatory constraint helpers ───────────────────────────────
+
+# Target-function vocabulary → stems matched against the free-text Function
+# column (e.g. "Food Protein/Emulsifier", "Food Emulsifying Starch").
+FUNCTION_SYNONYMS: Dict[str, List[str]] = {
+    "emulsifier":      ["emulsif"],
+    "surfactant":      ["surfactant", "cleansing", "wetting agent", "detergent"],
+    "thickener":       ["thicken", "gelling", "rheology", "viscosity"],
+    "stabilizer":      ["stabiliz"],
+    "preservative":    ["preserv", "antimicrob", "antifungal", "biocide", "bacteriocin"],
+    "antioxidant":     ["antioxid"],
+    "emollient":       ["emollient"],
+    "humectant":       ["humect"],
+    "chelating agent": ["chelat", "sequestr"],
+    "solvent":         ["solvent"],
+    "sweetener":       ["sweeten"],
+    "acidulant":       ["acidul", "ph adjust"],
+    "binder":          ["binder"],
+    "dispersant":      ["dispers"],
+    "defoamer":        ["defoam", "antifoam"],
+    "colorant":        ["color", "pigment"],
+    "adjuvant":        ["adjuvant"],
+    "corrosion inhibitor": ["corrosion"],
+}
+
+# Hard regulatory ceilings (fraction of finished formulation), applied in
+# every mode. Sources: 21 CFR 172.175 (sodium nitrite ≤ 200 ppm in cured products).
+REGULATORY_MAX_FRACTION: Dict[str, float] = {
+    "Sodium Nitrite": 0.0002,
+}
+
+
+def _function_stems(target: str) -> List[str]:
+    t = target.strip().lower()
+    if t in FUNCTION_SYNONYMS:
+        return FUNCTION_SYNONYMS[t]
+    for key, stems in FUNCTION_SYNONYMS.items():
+        if t.rstrip("s") == key or t == key + "s":
+            return stems
+    for suf in ("ying", "ing", "ers", "er", "ants", "ant", "ation", "ion", "s"):
+        if t.endswith(suf) and len(t) - len(suf) >= 4:
+            return [t[: -len(suf)]]
+    return [t]
+
+
+def _matches_function(label, stems: List[str]) -> bool:
+    lab = str(label or "").lower()
+    return any(st in lab for st in stems)
+
+
+def _label_in_group(label, key: str) -> bool:
+    """'Food Preservative/Curing' belongs to the 'Food Preservative' group."""
+    lab = str(label or "")
+    return lab == key or lab.startswith(key + "/") or lab.startswith(key + " (")
+
+
+def _fill_eco_scores(result: "ParetoResult", db: pd.DataFrame) -> None:
+    try:
+        from modules.ecometrics import compute_ecometrics
+    except Exception:
+        return
+    for sol in result.frontier:
+        try:
+            eco = compute_ecometrics(sol.blend, db)
+            if eco is not None:
+                sol.eco_score = round(float(eco.eco_score), 1)
+        except Exception:
+            pass
+
+
+# ── Public interface ──────────────────────────────────────────────────────────
+
 def run_pareto_optimization(
     db: pd.DataFrame,
     max_cost: float,
@@ -354,6 +465,11 @@ def run_pareto_optimization(
     min_perf: float,
     n_gen: int = 100,
     pop_size: int = 50,
+    vertical: Optional[str] = None,
+    target_function: Optional[str] = None,
+    exclude_ingredients: Optional[List[str]] = None,
+    apply_clean_label: bool = True,
+    max_single_ingredient_pct: Optional[float] = None,
 ) -> ParetoResult:
     """
     Run multi-objective Pareto optimization.
@@ -361,24 +477,103 @@ def run_pareto_optimization(
     Tries NSGA-III (pymoo) first for a true Pareto frontier. Falls back to
     weighted-sum enumeration via PuLP if pymoo is unavailable, errors, or
     finds no feasible solutions.
+
+    target_function: design a *functional system* (e.g. "emulsifier",
+        "surfactant", "thickener") — the ingredient pool is restricted to
+        ingredients whose Function matches, so every component does the job
+        asked for. Vertical finished-product function bounds are not applied
+        in this mode (the target function is the whole system by design).
+    vertical: when no target_function is given, the vertical's function
+        upper bounds from optimizer.VERTICAL_CONSTRAINTS are enforced
+        (e.g. food preservative ≤ 0.3%), as the LP optimizer does.
+    Regulatory ceilings (REGULATORY_MAX_FRACTION) apply in every mode, and the
+    vertical's clean_label_avoid list is excluded unless apply_clean_label=False.
+    max_single_ingredient_pct: cap any one ingredient (default 70% in
+        functional-system mode). With linear objectives the Pareto extremes are
+        single pure ingredients; real systems combine complementary components
+        (e.g. low- + high-HLB emulsifiers), so a cap forces genuine blends.
     """
+    notes: List[str] = []
+    pool = db
+    try:
+        from modules.optimizer import VERTICAL_CONSTRAINTS
+        vconf = VERTICAL_CONSTRAINTS.get(vertical or "", {}) if vertical else {}
+    except Exception:
+        vconf = {}
+
+    # Exclusions: explicit + vertical clean-label avoid list
+    excl = [e.lower() for e in (exclude_ingredients or [])]
+    if apply_clean_label:
+        excl += [e.lower() for e in vconf.get("clean_label_avoid", [])]
+    if excl:
+        drop = pool["Ingredient"].str.lower().apply(lambda nm: any(e in nm for e in excl))
+        if drop.any():
+            notes.append("Excluded: " + ", ".join(sorted(pool.loc[drop, "Ingredient"].tolist())))
+        pool = pool[~drop]
+
+    # Functional-system mode
+    if target_function:
+        stems = _function_stems(target_function)
+        keep = pool["Function"].apply(lambda f: _matches_function(f, stems))
+        if not keep.any():
+            return ParetoResult(
+                success=False, frontier=[], recommended=None, n_solutions=0,
+                backend="none", pool_size=0, notes=notes,
+                error_msg=f"No ingredients with function matching '{target_function}' in this vertical.",
+            )
+        pool = pool[keep]
+        notes.append(f"Functional system: pool restricted to {len(pool)} '{target_function}' ingredients")
+
+    pool = pool.reset_index(drop=True)
+    names = pool["Ingredient"].tolist()
+
+    # Vertical function upper bounds (finished-product mode only)
+    group_bounds: List[Tuple[str, np.ndarray, float]] = []
+    if not target_function:
+        for key, (_lo, hi) in vconf.get("function_bounds", {}).items():
+            mask = pool["Function"].apply(lambda f: _label_in_group(f, key)).to_numpy(dtype=float)
+            if mask.any():
+                group_bounds.append((key, mask, float(hi)))
+        if group_bounds:
+            notes.append(f"Applied {len(group_bounds)} {vertical} function limits "
+                         "(e.g. " + ", ".join(f"{k} ≤ {hi*100:g}%" for k, _m, hi in group_bounds[:3]) + ")")
+
+    caps = np.full(len(names), np.inf)
+    if max_single_ingredient_pct is None and target_function:
+        max_single_ingredient_pct = 70.0
+    if max_single_ingredient_pct and len(names) >= 2:
+        caps[:] = max_single_ingredient_pct / 100.0
+        notes.append(f"No single ingredient above {max_single_ingredient_pct:g}%")
+    for j, nm in enumerate(names):
+        for reg_name, cap in REGULATORY_MAX_FRACTION.items():
+            if reg_name.lower() in nm.lower():
+                caps[j] = min(caps[j], cap)
+                notes.append(f"Regulatory cap: {nm} ≤ {cap*1e6:g} ppm")
+
     nsga3_error = None
     try:
-        nsga3_result = _run_nsga3(db, max_cost, min_bio, min_perf,
-                                   n_gen=n_gen, pop_size=pop_size)
+        nsga3_result = _run_nsga3(pool, max_cost, min_bio, min_perf,
+                                   n_gen=n_gen, pop_size=pop_size,
+                                   group_bounds=group_bounds, ingredient_caps=caps)
     except Exception as exc:
         nsga3_result = None
         nsga3_error = f"{type(exc).__name__}: {exc}"
 
     if nsga3_result is not None and nsga3_result.success and nsga3_result.frontier:
-        return nsga3_result
+        result = nsga3_result
+    else:
+        result = _run_weighted_sum(pool, max_cost, min_bio, min_perf)
+        if nsga3_error:
+            result.error_msg = f"NSGA-III unavailable, used weighted-sum fallback ({nsga3_error})"
+        elif nsga3_result is not None and not nsga3_result.success:
+            result.error_msg = f"NSGA-III fallback: {nsga3_result.error_msg}"
+        if group_bounds:
+            notes.append("Weighted-sum fallback does not enforce function limits — review blend levels.")
 
-    fallback = _run_weighted_sum(db, max_cost, min_bio, min_perf)
-    if nsga3_error:
-        fallback.error_msg = f"NSGA-III unavailable, used weighted-sum fallback ({nsga3_error})"
-    elif nsga3_result is not None and not nsga3_result.success:
-        fallback.error_msg = f"NSGA-III fallback: {nsga3_result.error_msg}"
-    return fallback
+    _fill_eco_scores(result, pool)
+    result.notes = notes + (result.notes or [])
+    result.pool_size = len(names)
+    return result
 
 
 def pareto_frontier_dataframe(result: ParetoResult) -> pd.DataFrame:

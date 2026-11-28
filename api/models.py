@@ -12,6 +12,11 @@ class ParetoRequest(BaseModel):
     vertical: str
     constraints: Optional[Dict[str, Any]] = {}
     n_solutions: int = 10
+    # Design a functional system (e.g. "emulsifier", "surfactant", "thickener"):
+    # restricts the pool to ingredients with that function.
+    target_function: Optional[str] = None
+    exclude_ingredients: Optional[List[str]] = None
+    max_single_ingredient_pct: Optional[float] = None
 
 class BayesianRequest(BaseModel):
     vertical: str
