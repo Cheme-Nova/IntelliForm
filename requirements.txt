@@ -67,7 +67,7 @@ neo4j>=5.14.0
 brightway2>=2.4
 
 # Optimization
-pulp>=2.7.0,<4
+pulp>=2.7.0,<4             # PuLP 4 replaced the LpVariable API (lowBound/upBound) used by modules/optimizer.py
 pymoo>=0.6.0                # NSGA-III Pareto; falls back to weighted-sum if unavailable
 
 # Visualization
