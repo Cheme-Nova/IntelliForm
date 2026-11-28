@@ -294,7 +294,50 @@ def batch_enrich_db(db: pd.DataFrame, max_lookups: int = 50) -> pd.DataFrame:
 
 # ── Descriptor feature extraction (GBR tiers) ─────────────────────────────────
 
+# Mordred is the slowest step on cold start (~0.1 s per molecule, and the same
+# SMILES is featurized several times during training and active learning).
+# Results are memoized per SMILES and persisted so restarts reuse them.
+MORDRED_CACHE_PATH = os.getenv("INTELLIFORM_MORDRED_CACHE", "/tmp/intelliform_mordred_cache.pkl")
+_MORDRED_MEMO: Dict[str, Optional[np.ndarray]] = {}
+_MORDRED_MEMO_LOADED = False
+
+
+def _load_mordred_memo() -> None:
+    global _MORDRED_MEMO_LOADED
+    _MORDRED_MEMO_LOADED = True
+    try:
+        if os.path.exists(MORDRED_CACHE_PATH):
+            with open(MORDRED_CACHE_PATH, "rb") as f:
+                data = pickle.load(f)
+            if isinstance(data, dict):
+                _MORDRED_MEMO.update(data)
+    except Exception:
+        pass
+
+
+def save_mordred_cache() -> None:
+    """Persist memoized Mordred features (safe to call repeatedly)."""
+    try:
+        tmp = MORDRED_CACHE_PATH + ".tmp"
+        with open(tmp, "wb") as f:
+            pickle.dump(_MORDRED_MEMO, f)
+        os.replace(tmp, MORDRED_CACHE_PATH)
+    except Exception:
+        pass
+
+
 def _mordred_features(smiles: str) -> Optional[np.ndarray]:
+    if not _MORDRED_MEMO_LOADED:
+        _load_mordred_memo()
+    if smiles in _MORDRED_MEMO:
+        cached = _MORDRED_MEMO[smiles]
+        return None if cached is None else cached.copy()
+    feat = _mordred_features_uncached(smiles)
+    _MORDRED_MEMO[smiles] = feat
+    return None if feat is None else feat.copy()
+
+
+def _mordred_features_uncached(smiles: str) -> Optional[np.ndarray]:
     calc = _get_mordred_calc()
     if not MORDRED_OK or not RDKIT_OK or calc is None:
         return None
@@ -662,6 +705,7 @@ def initialize_models(db: pd.DataFrame) -> ModelCard:
                 ens = _train_gbr_ensemble(db, feedback)
                 if ens:
                     _GBR_ENSEMBLE_CACHE = ens
+                save_mordred_cache()
                 return _MODEL_CARD
         except Exception:
             pass
@@ -724,6 +768,7 @@ def initialize_models(db: pd.DataFrame) -> ModelCard:
     if ens:
         _GBR_ENSEMBLE_CACHE = ens
 
+    save_mordred_cache()
     return card
 
 
@@ -901,7 +946,44 @@ def _build_augmented_db(db: pd.DataFrame,
     return db
 
 
+ENSEMBLE_CACHE_PATH = os.getenv("INTELLIFORM_ENSEMBLE_CACHE", "/tmp/intelliform_ensemble_v1.pkl")
+
+
 def _train_gbr_ensemble(
+    db: pd.DataFrame,
+    records: List[FeedbackRecord],
+    n_models: int = AL_ENSEMBLE_N,
+) -> Optional[Dict[str, List]]:
+    """Disk-cached wrapper: the ensemble is deterministic for a given DB,
+    feedback set and size, so a restart reuses the last trained ensemble."""
+    try:
+        key = hashlib.md5(
+            pd.util.hash_pandas_object(db, index=False).values.tobytes()
+            + (repr(records) + str(n_models) + GBR_CACHE_VERSION).encode()
+        ).hexdigest()
+    except Exception:
+        return _train_gbr_ensemble_uncached(db, records, n_models)
+    try:
+        if os.path.exists(ENSEMBLE_CACHE_PATH):
+            with open(ENSEMBLE_CACHE_PATH, "rb") as f:
+                cached = pickle.load(f)
+            if isinstance(cached, dict) and cached.get("key") == key:
+                return cached["ensemble"]
+    except Exception:
+        pass
+    ens = _train_gbr_ensemble_uncached(db, records, n_models)
+    if ens:
+        try:
+            tmp = ENSEMBLE_CACHE_PATH + ".tmp"
+            with open(tmp, "wb") as f:
+                pickle.dump({"key": key, "ensemble": ens}, f)
+            os.replace(tmp, ENSEMBLE_CACHE_PATH)
+        except Exception:
+            pass
+    return ens
+
+
+def _train_gbr_ensemble_uncached(
     db: pd.DataFrame,
     records: List[FeedbackRecord],
     n_models: int = AL_ENSEMBLE_N,
@@ -1082,6 +1164,7 @@ def query_uncertain_candidates(db: pd.DataFrame, top_k: int = 10) -> pd.DataFram
             "mean_uncertainty": round(mean_u, 4),
         })
 
+    save_mordred_cache()
     if not rows:
         return empty
 
