@@ -16,3 +16,5 @@ services:
         value: "8"
       - key: INTELLIFORM_FREE_TIER_MAX_QSAR_PER_HOUR
         value: "20"
+      - key: INTELLIFORM_DISABLE_QSAR
+        value: "1"

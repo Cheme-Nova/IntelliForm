@@ -7,7 +7,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from api.memory import memory
 from modules.agents import run_agent_swarm
-from modules.bayesian_optimizer import run_bayesian_optimization
 from modules.carbon_credits import calculate_carbon_credits
 from modules.certification_oracle import run_certification_oracle
 from modules.chem21 import score_blend_solvents
@@ -15,7 +14,6 @@ from modules.comptox import screen_blend as comptox_screen_blend
 from modules.ecometrics import compute_ecometrics
 from modules.interaction_checker import check_interactions
 from modules.llm_parser import parse_request
-from modules.mobo_optimizer import run_mobo_optimization
 from modules.optimizer import OptResult, run_optimization
 from modules.pareto_optimizer import run_pareto_optimization
 from modules.regulatory import get_blend_report
@@ -224,6 +222,7 @@ class IntelliFormController:
                     resolved_vertical,
                 )
         elif optimization_mode == "bayesian":
+            from modules.bayesian_optimizer import run_bayesian_optimization  # lazy: loads torch
             bayesian, _ = run_bayesian_optimization(
                 filtered_db,
                 max_cost,
@@ -248,6 +247,7 @@ class IntelliFormController:
                     resolved_vertical,
                 )
         elif optimization_mode == "mobo":
+            from modules.mobo_optimizer import run_mobo_optimization  # lazy: loads torch
             mobo, _ = run_mobo_optimization(
                 filtered_db,
                 max_cost,

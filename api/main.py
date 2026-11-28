@@ -181,7 +181,7 @@ def get_projects(request: Request, limit: int = 25):
     return load_projects_for_user(user.get("email", ""), limit=limit)
 
 @app.post("/api/v1/formulate")
-async def formulate(req: FormulateRequest, request: Request):
+def formulate(req: FormulateRequest, request: Request):
     user = _require_user(request)
     try:
         from api.controller import controller
@@ -210,7 +210,7 @@ async def formulate(req: FormulateRequest, request: Request):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/optimize/pareto")
-async def optimize_pareto(req: ParetoRequest):
+def optimize_pareto(req: ParetoRequest):
     try:
         from modules.pareto_optimizer import run_pareto_optimization
         import pandas as pd
@@ -222,13 +222,17 @@ async def optimize_pareto(req: ParetoRequest):
             req.constraints,
             vertical,
         )
-        result = run_pareto_optimization(filtered_db, max_cost, min_bio, min_perf)
+        result = run_pareto_optimization(
+            filtered_db, max_cost, min_bio, min_perf,
+            n_gen=int(os.getenv("INTELLIFORM_PARETO_N_GEN", "40")),
+            pop_size=int(os.getenv("INTELLIFORM_PARETO_POP", "40")),
+        )
         return _serialize(result)
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/optimize/bayesian")
-async def optimize_bayesian(req: BayesianRequest):
+def optimize_bayesian(req: BayesianRequest):
     try:
         from modules.bayesian_optimizer import run_bayesian_optimization, BayesianState
         import pandas as pd
@@ -259,7 +263,7 @@ async def optimize_bayesian(req: BayesianRequest):
         raise HTTPException(status_code=500, detail=str(e))
 
 @app.post("/api/v1/optimize/mobo")
-async def optimize_mobo(req: MOBORequest):
+def optimize_mobo(req: MOBORequest):
     try:
         from modules.mobo_optimizer import run_mobo_optimization, MOBOState
         import pandas as pd
@@ -331,7 +335,12 @@ def _check_admin_key(request: Request):
 
 
 @app.post("/api/v1/predict/qsar")
-async def predict_qsar(req: QSARRequest):
+def predict_qsar(req: QSARRequest):
+    if os.getenv("INTELLIFORM_DISABLE_QSAR", "0").lower() in {"1", "true", "yes"}:
+        raise HTTPException(
+            status_code=503,
+            detail="QSAR predictions are not available on the IntelliForm public tier. Contact ChemeNova for access.",
+        )
     try:
         from modules.qsar import predict_properties
         _ensure_qsar_initialized()
@@ -347,7 +356,7 @@ async def predict_qsar(req: QSARRequest):
 # ── Active Learning / LIMS endpoints ─────────────────────────────────────────
 
 @app.get("/api/v1/al/stats")
-async def al_stats_endpoint(request: Request):
+def al_stats_endpoint(request: Request):
     """Return active learning model card stats (feedback count, rounds, conformal status)."""
     _require_scope(request, "queue:read")
     try:
@@ -359,7 +368,7 @@ async def al_stats_endpoint(request: Request):
 
 
 @app.get("/api/v1/al/feedback")
-async def al_feedback_list(request: Request, limit: int = 100):
+def al_feedback_list(request: Request, limit: int = 100):
     """Return the most recent lab feedback records (newest first)."""
     _require_scope(request, "queue:read")
     try:
@@ -373,7 +382,7 @@ async def al_feedback_list(request: Request, limit: int = 100):
 
 
 @app.get("/api/v1/al/experiment-queue")
-async def al_experiment_queue(request: Request, top_k: int = 10, vertical: str = "personal_care"):
+def al_experiment_queue(request: Request, top_k: int = 10, vertical: str = "personal_care"):
     """Return top-k high-uncertainty ingredient candidates for the next lab round."""
     _require_scope(request, "queue:read")
     try:
@@ -396,7 +405,7 @@ async def al_experiment_queue(request: Request, top_k: int = 10, vertical: str =
 
 
 @app.post("/api/v1/al/feedback")
-async def al_submit_feedback(req: ALFeedbackRequest, request: Request):
+def al_submit_feedback(req: ALFeedbackRequest, request: Request):
     """Submit a single lab result. Triggers immediate model retrain."""
     _require_scope(request, "feedback:write")
     try:
@@ -422,7 +431,7 @@ async def al_submit_feedback(req: ALFeedbackRequest, request: Request):
 
 
 @app.post("/api/v1/al/feedback/batch")
-async def al_submit_feedback_batch(req: ALFeedbackBatchRequest, request: Request):
+def al_submit_feedback_batch(req: ALFeedbackBatchRequest, request: Request):
     """Submit up to 200 lab results in one call. Single retrain after all records are stored."""
     _require_scope(request, "feedback:write")
     try:
@@ -485,7 +494,7 @@ async def stream_formulate(req: FormulateRequest, request: Request):
 
 
 @app.post("/api/v1/refine")
-async def refine_formulation(req: RefineRequest, request: Request):
+def refine_formulation(req: RefineRequest, request: Request):
     """Refine an existing formulation with a natural-language instruction."""
     _require_user(request)
     try:
@@ -526,7 +535,7 @@ class SDSRequest(BaseModel):
     format: str = "pdf"   # "pdf" | "json"
 
 @app.post("/api/v1/pharma/deep-dive")
-async def pharma_deep_dive(req: PharmaRequest):
+def pharma_deep_dive(req: PharmaRequest):
     """Run ICH/BCS pharmaceutical deep-dive analysis on a blend."""
     try:
         import pandas as pd
@@ -546,7 +555,7 @@ async def pharma_deep_dive(req: PharmaRequest):
 
 
 @app.post("/api/v1/export/carbon-passport")
-async def export_carbon_passport(req: CarbonPassportRequest):
+def export_carbon_passport(req: CarbonPassportRequest):
     """Generate an ISO 14067 Carbon Passport JSON for a formulation."""
     try:
         import pandas as pd
@@ -563,7 +572,7 @@ async def export_carbon_passport(req: CarbonPassportRequest):
 
 
 @app.post("/api/v1/pubchem/enrich")
-async def pubchem_enrich(req: PubChemRequest):
+def pubchem_enrich(req: PubChemRequest):
     """Enrich a list of ingredient names with PubChem identity data (CAS, SMILES, MW)."""
     try:
         from modules.pubchem import enrich_blend
@@ -578,7 +587,7 @@ async def pubchem_enrich(req: PubChemRequest):
 # ── Webhook management endpoints ─────────────────────────────────────────────
 
 @app.post("/api/v1/webhooks", response_model=WebhookResponse)
-async def register_webhook(req: WebhookRegisterRequest, request: Request):
+def register_webhook(req: WebhookRegisterRequest, request: Request):
     """Register a URL to receive POST events when IntelliForm models retrain."""
     _require_scope(request, "webhooks:write")
     try:
@@ -592,7 +601,7 @@ async def register_webhook(req: WebhookRegisterRequest, request: Request):
 
 
 @app.get("/api/v1/webhooks", response_model=list[WebhookResponse])
-async def list_webhooks(request: Request):
+def list_webhooks(request: Request):
     """List all registered webhooks."""
     _require_scope(request, "webhooks:write")
     try:
@@ -603,7 +612,7 @@ async def list_webhooks(request: Request):
 
 
 @app.delete("/api/v1/webhooks/{webhook_id}")
-async def delete_webhook(webhook_id: str, request: Request):
+def delete_webhook(webhook_id: str, request: Request):
     """Delete a webhook by ID."""
     _require_scope(request, "webhooks:write")
     try:
@@ -619,7 +628,7 @@ async def delete_webhook(webhook_id: str, request: Request):
 
 
 @app.post("/api/v1/webhooks/test")
-async def test_webhook(request: Request):
+def test_webhook(request: Request):
     """Fire a test.ping event to all registered webhooks immediately."""
     _require_scope(request, "webhooks:write")
     try:
@@ -634,7 +643,7 @@ async def test_webhook(request: Request):
 # ── Admin: API key management ─────────────────────────────────────────────────
 
 @app.post("/api/v1/admin/api-keys", response_model=dict)
-async def admin_create_api_key(req: APIKeyCreateRequest, request: Request):
+def admin_create_api_key(req: APIKeyCreateRequest, request: Request):
     """Create a new scoped API key. Returns the raw key once — store it securely."""
     _check_admin_key(request)
     try:
@@ -666,7 +675,7 @@ async def admin_create_api_key(req: APIKeyCreateRequest, request: Request):
 
 
 @app.get("/api/v1/admin/api-keys", response_model=list[APIKeyResponse])
-async def admin_list_api_keys(request: Request):
+def admin_list_api_keys(request: Request):
     """List all registered API keys (hashes never returned)."""
     _check_admin_key(request)
     try:
@@ -690,7 +699,7 @@ async def admin_list_api_keys(request: Request):
 
 
 @app.delete("/api/v1/admin/api-keys/{key_id}")
-async def admin_revoke_api_key(key_id: str, request: Request):
+def admin_revoke_api_key(key_id: str, request: Request):
     """Revoke (deactivate) an API key by ID."""
     _check_admin_key(request)
     try:
@@ -734,7 +743,7 @@ def _supplier_to_response(s) -> SupplierResponse:
 
 
 @app.post("/api/v1/suppliers/register", response_model=SupplierResponse)
-async def supplier_register(req: SupplierRegisterRequest):
+def supplier_register(req: SupplierRegisterRequest):
     """Open endpoint — suppliers self-register (status=pending until admin approves)."""
     try:
         from modules.supply_chain import register_supplier
@@ -750,7 +759,7 @@ async def supplier_register(req: SupplierRegisterRequest):
 
 
 @app.get("/api/v1/suppliers", response_model=list[SupplierResponse])
-async def supplier_list(request: Request, status: Optional[str] = None):
+def supplier_list(request: Request, status: Optional[str] = None):
     """Admin — list all suppliers, optionally filtered by status."""
     _check_admin_key(request)
     try:
@@ -761,7 +770,7 @@ async def supplier_list(request: Request, status: Optional[str] = None):
 
 
 @app.post("/api/v1/suppliers/{supplier_id}/approve")
-async def supplier_approve(supplier_id: str, request: Request):
+def supplier_approve(supplier_id: str, request: Request):
     """Admin — approve a pending supplier and return their one-time API key."""
     _check_admin_key(request)
     try:
@@ -780,7 +789,7 @@ async def supplier_approve(supplier_id: str, request: Request):
 
 
 @app.post("/api/v1/suppliers/{supplier_id}/suspend")
-async def supplier_suspend(supplier_id: str, request: Request):
+def supplier_suspend(supplier_id: str, request: Request):
     """Admin — suspend an active supplier."""
     _check_admin_key(request)
     try:
@@ -796,7 +805,7 @@ async def supplier_suspend(supplier_id: str, request: Request):
 
 
 @app.post("/api/v1/suppliers/{supplier_id}/listings", response_model=SupplierListingResponse)
-async def supplier_submit_listing(supplier_id: str, req: SupplierListingRequest, request: Request):
+def supplier_submit_listing(supplier_id: str, req: SupplierListingRequest, request: Request):
     """Supplier — create or update a price listing for an ingredient."""
     _require_supplier_key(request, supplier_id)
     try:
@@ -820,7 +829,7 @@ async def supplier_submit_listing(supplier_id: str, req: SupplierListingRequest,
 
 
 @app.get("/api/v1/suppliers/{supplier_id}/listings", response_model=list[SupplierListingResponse])
-async def supplier_get_listings(supplier_id: str, request: Request):
+def supplier_get_listings(supplier_id: str, request: Request):
     """Supplier or admin — list all ingredient listings for this supplier."""
     raw_key = request.headers.get("X-Supplier-Key", "")
     if raw_key:
@@ -835,7 +844,7 @@ async def supplier_get_listings(supplier_id: str, request: Request):
 
 
 @app.delete("/api/v1/suppliers/{supplier_id}/listings/{listing_id}")
-async def supplier_delete_listing(supplier_id: str, listing_id: str, request: Request):
+def supplier_delete_listing(supplier_id: str, listing_id: str, request: Request):
     """Supplier — remove one of their listings."""
     _require_supplier_key(request, supplier_id)
     try:
@@ -851,7 +860,7 @@ async def supplier_delete_listing(supplier_id: str, listing_id: str, request: Re
 
 
 @app.get("/api/v1/suppliers/{supplier_id}/demand")
-async def supplier_demand_signals(supplier_id: str, request: Request):
+def supplier_demand_signals(supplier_id: str, request: Request):
     """Supplier or admin — demand signal: how many formulations use each listed ingredient."""
     raw_key = request.headers.get("X-Supplier-Key", "")
     if raw_key:
@@ -866,7 +875,7 @@ async def supplier_demand_signals(supplier_id: str, request: Request):
 
 
 @app.post("/api/v1/supply-chain/pricing")
-async def supply_chain_pricing(req: SupplyChainBlendRequest):
+def supply_chain_pricing(req: SupplyChainBlendRequest):
     """Return best-price supplier data for each ingredient in a blend."""
     try:
         import pandas as pd
@@ -879,7 +888,7 @@ async def supply_chain_pricing(req: SupplyChainBlendRequest):
 
 
 @app.post("/api/v1/supply-chain/risk")
-async def supply_chain_risk(req: SupplyChainBlendRequest):
+def supply_chain_risk(req: SupplyChainBlendRequest):
     """Return supply-chain risk report for a blend."""
     try:
         from modules.supply_chain import score_supply_risk
@@ -898,7 +907,7 @@ async def supply_chain_risk(req: SupplyChainBlendRequest):
 
 
 @app.post("/api/v1/export/sds")
-async def export_sds(req: SDSRequest):
+def export_sds(req: SDSRequest):
     """Generate a GHS 16-section Safety Data Sheet for a formulation blend."""
     try:
         import pandas as pd
@@ -925,7 +934,7 @@ async def export_sds(req: SDSRequest):
 
 
 @app.post("/api/v1/reformulate")
-async def reformulate(req: ReformulateRequest):
+def reformulate(req: ReformulateRequest):
     try:
         import pandas as pd
         from modules.reformulation_intelligence import run_reformulation_intelligence
@@ -961,7 +970,7 @@ async def reformulate(req: ReformulateRequest):
 
 
 @app.post("/api/v1/digital-twin/simulate")
-async def digital_twin_simulate(req: DigitalTwinRequest):
+def digital_twin_simulate(req: DigitalTwinRequest):
     """Simulate the manufacturing process (timeline, energy/CO2, yield, scale-up risks)."""
     try:
         import pandas as pd
@@ -988,7 +997,7 @@ async def digital_twin_simulate(req: DigitalTwinRequest):
 
 
 @app.post("/api/v1/sdl/protocol")
-async def sdl_protocol(req: SDLProtocolRequest):
+def sdl_protocol(req: SDLProtocolRequest):
     """Generate a self-driving-lab experiment protocol for a formulation blend."""
     try:
         import pandas as pd
@@ -1006,7 +1015,7 @@ async def sdl_protocol(req: SDLProtocolRequest):
 
 
 @app.post("/api/v1/sdl/ingest")
-async def sdl_ingest(req: SDLIngestRequest):
+def sdl_ingest(req: SDLIngestRequest):
     """Ingest SDL/pilot-batch measurement results and propose the next blend via closed-loop reformulation."""
     try:
         import pandas as pd

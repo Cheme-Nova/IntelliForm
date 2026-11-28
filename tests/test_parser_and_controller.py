@@ -250,7 +250,7 @@ def test_public_api_helpers_return_expected_shapes():
     from api.models import ParetoRequest, QSARRequest, ReformulateRequest
 
     async def run_checks():
-        pareto = await optimize_pareto(
+        pareto = optimize_pareto(
             ParetoRequest(
                 vertical="agricultural",
                 constraints={"max_cost": 8, "min_bio": 70, "min_perf": 75},
@@ -261,7 +261,7 @@ def test_public_api_helpers_return_expected_shapes():
         assert "recommended" in pareto
         assert len(pareto["frontier"]) > 0
 
-        qsar = await predict_qsar(
+        qsar = predict_qsar(
             QSARRequest(
                 smiles=["CCO", "O=C(O)c1ccccc1"],
                 properties=["biodegradability", "ecotox", "performance"],
@@ -271,7 +271,7 @@ def test_public_api_helpers_return_expected_shapes():
         assert len(qsar["predictions"]) == 2
         assert "biodegradability" in qsar["predictions"][0]
 
-        reform = await reformulate(
+        reform = reformulate(
             ReformulateRequest(
                 blend={"SLS": 12, "Cocamide DEA": 3, "Water": 85},
                 failure_type="viscosity",
