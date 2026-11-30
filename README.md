@@ -2,8 +2,14 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 [![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://intelliform.streamlit.app/)
+[![tests](https://github.com/Cheme-Nova/IntelliForm/actions/workflows/tests.yml/badge.svg)](https://github.com/Cheme-Nova/IntelliForm/actions/workflows/tests.yml)
+[![Paper DOI](https://img.shields.io/badge/Digital%20Discovery-10.1039%2FD6DD00112B-blue)](https://doi.org/10.1039/D6DD00112B)
+[![Zenodo DOI](https://img.shields.io/badge/Zenodo-10.5281%2Fzenodo.20724435-blue)](https://doi.org/10.5281/zenodo.20724435)
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/Cheme-Nova/IntelliForm)
 
 **IntelliForm** is an open-source agentic AI framework designed to accelerate specialty chemical R&D. It translates natural language requirements into high-precision, RDKit-validated chemical formulations and manufacturing protocols.
+
+The methodology is peer-reviewed: *From Benchmark to Production: A Surrogate-Assisted Multi-Objective Optimization Framework for Industrial Chemical Formulation at Scale*, **Digital Discovery** (RSC, 2026), [doi:10.1039/D6DD00112B](https://doi.org/10.1039/D6DD00112B).
 
 ---
 
@@ -57,10 +63,31 @@ pip install -r requirements.txt
 uvicorn api.main:app --reload
 ```
 
-### 3. Web (The Frontend)cd web
+### 3. Web (The Frontend)
 ```bash
+cd web
 npm install
 npm run dev
+```
+
+### Tests
+```bash
+pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+## 📄 Citation
+If IntelliForm supports your work, please cite:
+
+```bibtex
+@article{makani2026intelliform,
+  author  = {Makani, Shehan S.},
+  title   = {From Benchmark to Production: A Surrogate-Assisted Multi-Objective Optimization Framework for Industrial Chemical Formulation at Scale},
+  journal = {Digital Discovery},
+  publisher = {Royal Society of Chemistry},
+  year    = {2026},
+  doi     = {10.1039/D6DD00112B}
+}
 ```
 
 ## ⚖️ License
