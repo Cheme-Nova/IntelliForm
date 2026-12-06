@@ -1,5 +1,6 @@
 # redeploy: 2026-05-25 — add pharma/carbon-passport/pubchem endpoints
 import sys, os
+import secrets
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import asyncio
@@ -331,9 +332,13 @@ def _require_scope(request: Request, scope: str):
 
 
 def _check_admin_key(request: Request):
-    """Assert the key carries admin scope (or is the ADMIN_API_KEY env override)."""
+    """Assert the key carries admin scope (or is the ADMIN_API_KEY env override).
+    Admin routes are never open: a missing key is always rejected."""
+    raw_key = request.headers.get("X-Api-Key", "")
+    if not raw_key:
+        raise HTTPException(status_code=401, detail="Admin API key required (X-Api-Key header).")
     admin_override = os.getenv("ADMIN_API_KEY", "")
-    if admin_override and request.headers.get("X-Api-Key", "") == admin_override:
+    if admin_override and secrets.compare_digest(raw_key, admin_override):
         return
     _require_scope(request, "admin")
 

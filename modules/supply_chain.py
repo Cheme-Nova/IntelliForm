@@ -3,8 +3,8 @@ modules/supply_chain.py
 Supplier marketplace + supply-chain risk intelligence for IntelliForm.
 
 Supplier keys:  ifs_ prefix (44 chars, url-safe base64 of 32 bytes)
-Storage:        /tmp/intelliform_suppliers.json
-                /tmp/intelliform_listings.json
+Storage:        Supabase table supplier_store (if configured), else
+                /tmp/intelliform_suppliers.json + /tmp/intelliform_listings.json
 Auth header:    X-Supplier-Key on supplier-facing endpoints
 
 Supplier lifecycle:  register (pending) → admin approve (active) → gets ifs_ key
@@ -103,40 +103,108 @@ class SupplyRiskReport:
 
 # ── Persistence ───────────────────────────────────────────────────────────────
 
-def _load_suppliers() -> List[SupplierProfile]:
-    if not os.path.exists(_SUPPLIERS_PATH):
+# Storage: Supabase table `supplier_store` when SUPABASE_URL + a key are set
+# (survives Render restarts), otherwise the /tmp JSON files (lost on restart).
+#
+#   create table if not exists supplier_store (
+#     key text primary key, data jsonb not null default '[]'::jsonb,
+#     updated_at timestamptz default now());
+#   alter table supplier_store enable row level security;   -- only the service key can read/write
+
+def _supabase():
+    url = os.getenv("SUPABASE_URL", "")
+    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "") or os.getenv("SUPABASE_ANON_KEY", "")
+    if not url or not key:
+        return None
+    try:
+        from supabase import create_client
+        return create_client(url, key)
+    except Exception:
+        return None
+
+
+def _read_store(key: str, path: str) -> list:
+    client = _supabase()
+    if client is not None:
+        try:
+            res = client.table("supplier_store").select("data").eq("key", key).execute()
+            return res.data[0]["data"] if res.data else []
+        except Exception as exc:
+            print(f"[supply_chain] Supabase read failed for {key}: {exc}")
+    if not os.path.exists(path):
         return []
     try:
-        with open(_SUPPLIERS_PATH) as f:
-            return [SupplierProfile(**r) for r in json.load(f)]
+        with open(path) as f:
+            return json.load(f)
+    except Exception:
+        return []
+
+
+def _write_store(key: str, path: str, rows: list) -> None:
+    client = _supabase()
+    if client is not None:
+        try:
+            client.table("supplier_store").upsert({"key": key, "data": rows}).execute()
+            return
+        except Exception as exc:
+            print(f"[supply_chain] Supabase write failed for {key}: {exc}")
+    try:
+        with open(path, "w") as f:
+            json.dump(rows, f, indent=2)
+    except Exception:
+        pass
+
+
+def _load_suppliers() -> List[SupplierProfile]:
+    try:
+        return [SupplierProfile(**r) for r in _read_store("suppliers", _SUPPLIERS_PATH)]
     except Exception:
         return []
 
 
 def _save_suppliers(suppliers: List[SupplierProfile]) -> None:
-    try:
-        with open(_SUPPLIERS_PATH, "w") as f:
-            json.dump([asdict(s) for s in suppliers], f, indent=2)
-    except Exception:
-        pass
+    _write_store("suppliers", _SUPPLIERS_PATH, [asdict(x) for x in suppliers])
 
 
 def _load_listings() -> List[SupplierListing]:
-    if not os.path.exists(_LISTINGS_PATH):
-        return []
     try:
-        with open(_LISTINGS_PATH) as f:
-            return [SupplierListing(**r) for r in json.load(f)]
+        return [SupplierListing(**r) for r in _read_store("listings", _LISTINGS_PATH)]
     except Exception:
         return []
 
 
 def _save_listings(listings: List[SupplierListing]) -> None:
+    _write_store("listings", _LISTINGS_PATH, [asdict(x) for x in listings])
+
+
+# ── Email notifications (Resend free tier, HTTPS so Render free can send) ─────
+# Env: RESEND_API_KEY, SUPPLIER_NOTIFY_EMAIL (you), SUPPLIER_FROM_EMAIL
+# (a sender on a domain verified in Resend, e.g. shehan@chemenova.com).
+
+def _send_email(to: str, subject: str, html: str) -> bool:
+    api_key = os.getenv("RESEND_API_KEY", "")
+    sender = os.getenv("SUPPLIER_FROM_EMAIL", "ChemeNova Suppliers <onboarding@resend.dev>")
+    if not api_key or not to:
+        return False
     try:
-        with open(_LISTINGS_PATH, "w") as f:
-            json.dump([asdict(l) for l in listings], f, indent=2)
-    except Exception:
-        pass
+        import requests
+        r = requests.post(
+            "https://api.resend.com/emails",
+            headers={"Authorization": f"Bearer {api_key}"},
+            json={"from": sender, "to": [to], "subject": subject, "html": html},
+            timeout=10,
+        )
+        if r.status_code >= 300:
+            print(f"[supply_chain] email to {to} failed: {r.status_code} {r.text[:200]}")
+        return r.status_code < 300
+    except Exception as exc:
+        print(f"[supply_chain] email to {to} failed: {exc}")
+        return False
+
+
+def _h(v) -> str:
+    import html
+    return html.escape(str(v or ""))
 
 
 # ── Supplier lifecycle ────────────────────────────────────────────────────────
@@ -166,6 +234,15 @@ def register_supplier(
     )
     suppliers.append(profile)
     _save_suppliers(suppliers)
+    _send_email(
+        os.getenv("SUPPLIER_NOTIFY_EMAIL", ""),
+        f"New supplier application: {name}",
+        f"<p><b>{_h(name)}</b> ({_h(email)}, {_h(country)}) applied.</p>"
+        f"<p>Supplier ID: <code>{_h(profile.id)}</code><br>"
+        f"Certifications: {_h(', '.join(profile.certifications)) or 'none'}</p>"
+        f"<p>{_h(description)}</p>"
+        f"<p>Approve: POST /api/v1/suppliers/{_h(profile.id)}/approve with your admin key.</p>",
+    )
     return profile
 
 
@@ -182,6 +259,17 @@ def approve_supplier(supplier_id: str) -> Tuple[Optional[SupplierProfile], str]:
             s.api_key_prefix = raw_key[:12]
             s.status         = "active"
             _save_suppliers(suppliers)
+            portal = os.getenv("SUPPLIER_PORTAL_URL", "https://chemenova.com/suppliers/portal")
+            s_sent = _send_email(
+                s.email,
+                "Your ChemeNova supplier account is approved",
+                f"<p>Hi {_h(s.name)},</p><p>Your supplier application is approved.</p>"
+                f"<p>Supplier ID: <code>{_h(s.id)}</code><br>API key: <code>{_h(raw_key)}</code></p>"
+                f"<p>Keep the key private; it is shown only once. Sign in at "
+                f"<a href=\"{_h(portal)}\">{_h(portal)}</a>.</p>",
+            )
+            if not s_sent:
+                print(f"[supply_chain] approval email not sent for {s.id}; send the key manually")
             return s, raw_key
     return None, ""
 
@@ -235,6 +323,8 @@ def submit_listing(
         raise ValueError(f"Supplier '{supplier_id}' not found.")
     if supplier.status != "active":
         raise ValueError("Only active suppliers can submit listings.")
+    if availability == "available":
+        availability = "in_stock"
     if availability not in AVAILABILITY_STATES:
         raise ValueError(f"availability must be one of {AVAILABILITY_STATES}")
     if price_per_kg <= 0:
