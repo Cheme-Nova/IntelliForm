@@ -436,6 +436,36 @@ def _matches_function(label, stems: List[str]) -> bool:
     return any(st in lab for st in stems)
 
 
+def _system_pool_mask(pool: pd.DataFrame, stems: List[str]) -> Tuple[pd.Series, List[str]]:
+    """Which ingredients may fill a functional system.
+
+    Only an ingredient whose Primary_Function matches qualifies. One that has
+    the function only as a Secondary_Function (e.g. cetearyl alcohol as a
+    co-emulsifier) does not. One whose secondary role has a Function_Requires
+    condition (e.g. oleic acid emulsifies only once neutralized) is left out
+    too, since the functional-system pool holds nothing that could meet it;
+    it is returned so the caller can say why.
+    Falls back to the free-text Function column for databases without
+    Primary_Function.
+    """
+    col = "Primary_Function" if "Primary_Function" in pool.columns else "Function"
+    keep = pool[col].apply(lambda f: _matches_function(f, stems))
+    conditional: List[str] = []
+    if {"Secondary_Function", "Function_Requires"} <= set(pool.columns):
+        sec = pool["Secondary_Function"].apply(lambda f: _matches_function(f, stems))
+        req = pool["Function_Requires"].fillna("").astype(str).str.strip()
+        cond = ~keep & sec & (req != "")
+        conditional = [f"{nm} (needs {r})" for nm, r in
+                       zip(pool.loc[cond, "Ingredient"], req[cond])]
+    return keep, conditional
+
+
+def _is_ethoxylated(pool: pd.DataFrame) -> pd.Series:
+    if "Ethoxylated" in pool.columns:
+        return pool["Ethoxylated"].astype(str).str.strip().str.lower() == "true"
+    return pd.Series(False, index=pool.index)
+
+
 def _label_in_group(label, key: str) -> bool:
     """'Food Preservative/Curing' belongs to the 'Food Preservative' group."""
     lab = str(label or "")
@@ -468,6 +498,7 @@ def run_pareto_optimization(
     vertical: Optional[str] = None,
     target_function: Optional[str] = None,
     exclude_ingredients: Optional[List[str]] = None,
+    exclude_ethoxylates: bool = False,
     apply_clean_label: bool = True,
     max_single_ingredient_pct: Optional[float] = None,
 ) -> ParetoResult:
@@ -480,12 +511,14 @@ def run_pareto_optimization(
 
     target_function: design a *functional system* (e.g. "emulsifier",
         "surfactant", "thickener") — the ingredient pool is restricted to
-        ingredients whose Function matches, so every component does the job
-        asked for. Vertical finished-product function bounds are not applied
+        ingredients whose Primary_Function matches, so every component does
+        the job asked for (see _system_pool_mask). Vertical finished-product function bounds are not applied
         in this mode (the target function is the whole system by design).
     vertical: when no target_function is given, the vertical's function
         upper bounds from optimizer.VERTICAL_CONSTRAINTS are enforced
         (e.g. food preservative ≤ 0.3%), as the LP optimizer does.
+    exclude_ethoxylates: drop every ingredient flagged Ethoxylated (PEGs,
+        -eth names, polysorbates, poloxamers, laureth sulfates, ...).
     Regulatory ceilings (REGULATORY_MAX_FRACTION) apply in every mode, and the
     vertical's clean_label_avoid list is excluded unless apply_clean_label=False.
     max_single_ingredient_pct: cap any one ingredient (default 70% in
@@ -511,10 +544,19 @@ def run_pareto_optimization(
             notes.append("Excluded: " + ", ".join(sorted(pool.loc[drop, "Ingredient"].tolist())))
         pool = pool[~drop]
 
+    if exclude_ethoxylates:
+        eth = _is_ethoxylated(pool)
+        if eth.any():
+            notes.append("Excluded ethoxylates: " + ", ".join(sorted(pool.loc[eth, "Ingredient"].tolist())))
+        pool = pool[~eth]
+
     # Functional-system mode
     if target_function:
         stems = _function_stems(target_function)
-        keep = pool["Function"].apply(lambda f: _matches_function(f, stems))
+        keep, conditional = _system_pool_mask(pool, stems)
+        if conditional:
+            notes.append(f"Not used as '{target_function}' (condition not met in this system): "
+                         + ", ".join(conditional))
         if not keep.any():
             return ParetoResult(
                 success=False, frontier=[], recommended=None, n_solutions=0,

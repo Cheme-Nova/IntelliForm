@@ -16,6 +16,9 @@ class ParetoRequest(BaseModel):
     # restricts the pool to ingredients with that function.
     target_function: Optional[str] = None
     exclude_ingredients: Optional[List[str]] = None
+    # Drop every ingredient flagged Ethoxylated in the database (PEGs, -eth
+    # names, polysorbates, ...) without listing names.
+    exclude_ethoxylates: bool = False
     max_single_ingredient_pct: Optional[float] = None
 
 class BayesianRequest(BaseModel):
