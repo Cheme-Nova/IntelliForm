@@ -139,7 +139,7 @@ def ingredient_props(blend: Dict[str, float], db: pd.DataFrame) -> List[Ingredie
         elif name in idx.index:
             row = idx.loc[name]
             role = classify_role(name, row.get("Primary_Function", row.get("Function", "")),
-                                 row.get("Secondary_Function", ""))
+                                 row.get("Secondary_Function", ""), row.get("Vertical"))
         else:
             role = "other"
         p = table.loc[name] if name in table.index else {}

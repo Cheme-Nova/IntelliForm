@@ -255,7 +255,9 @@ def _run_template_nsga3(
     under 1/4 of the phase's largest is dropped, so a phase can hold one
     ingredient or several, never slivers; picks that repeat merge. The phase
     total is split across the slots in proportion to their ratios. Optional
-    phases below 0.05% are dropped; the q.s. phase (water) takes the rest.
+    phases below 0.05% are dropped; the q.s. phase takes the rest. A water
+    q.s. phase is added as plain water; any other q.s. phase (a solvent for an
+    EC, a filler for a tablet) is filled from the pool through its own slots.
     Phase totals and the q.s. range are hard constraints, so a blend outside
     any phase range is infeasible, not merely penalized.
 
@@ -279,12 +281,24 @@ def _run_template_nsga3(
     qs_name = template["qs_phase"]
     qs = next(p for p in template["phases"] if p["name"] == qs_name)
 
-    # Candidates per phase (each ingredient belongs to at most one phase)
+    names_s = pool["Ingredient"].astype(str)
+
+    def candidates(p) -> np.ndarray:
+        ok = roles.isin(p["functions_allowed"])
+        if p.get("include_name_patterns"):
+            ok &= names_s.str.contains("|".join(p["include_name_patterns"]), case=False, regex=True)
+        if p.get("exclude_name_patterns"):
+            ok &= ~names_s.str.contains("|".join(p["exclude_name_patterns"]), case=False, regex=True)
+        return np.where(ok.to_numpy())[0]
+
+    water_qs = list(qs["functions_allowed"]) == ["water"]
+
+    # Candidates per phase (each ingredient belongs to at most one phase). A
+    # filled q.s. phase goes last; its total is the remainder, not a variable.
     phases, cand = [], []
-    for p in template["phases"]:
-        if p["name"] == qs_name:
-            continue
-        idx = np.where(roles.isin(p["functions_allowed"]).to_numpy())[0]
+    ordered = [p for p in template["phases"] if p["name"] != qs_name] + ([] if water_qs else [qs])
+    for p in ordered:
+        idx = candidates(p)
         if len(idx) == 0:
             if p["required"]:
                 return ParetoResult(
@@ -300,6 +314,7 @@ def _run_template_nsga3(
     perfs = pool["Performance_Score"].to_numpy(dtype=float)
     n_ing = len(names)
     P = len(phases)
+    qs_k = P - 1 if not water_qs else None
     slots = [min(p.get("max_ingredients", 3), len(c)) for p, c in zip(phases, cand)]
     offsets = np.cumsum([0] + [2 * m for m in slots])    # (pick, ratio) per slot
     n_var = P + int(offsets[-1])
@@ -323,7 +338,12 @@ def _run_template_nsga3(
         frac = np.zeros(n_ing)
         totals = np.zeros(P)
         for k, p in enumerate(phases):
-            t = float(x[k])
+            if k == qs_k:
+                t = 100.0 - float(totals.sum())
+                if t <= 0:
+                    continue
+            else:
+                t = float(x[k])
             if not p["required"] and t < 0.05:
                 continue
             m = slots[k]
@@ -339,7 +359,7 @@ def _run_template_nsga3(
 
     def metrics(frac):
         active = frac.sum()
-        water = 1.0 - active
+        water = max(1.0 - active, 0.0) if water_qs else 0.0
         cost = float(frac @ costs + water * WATER_COST_USD_KG)
         bio = float(frac @ bios / active) if active > 0 else 0.0
         perf = float(frac @ perfs / active) if active > 0 else 0.0
@@ -359,8 +379,9 @@ def _run_template_nsga3(
             for i, x in enumerate(X):
                 frac, totals = decode(x)
                 water, cost, bio, perf = metrics(frac)
+                qs_pct = 100.0 - float((totals if qs_k is None else np.delete(totals, qs_k)).sum())
                 F[i] = (cost, -bio, -perf)
-                g = [qs["min_pct"] - water * 100, water * 100 - qs["max_pct"],
+                g = [qs["min_pct"] - qs_pct, qs_pct - qs["max_pct"],
                      cost - max_cost, (min_bio - TOL) - bio, (min_perf - TOL) - perf]
                 for k, mask, share in anchors:
                     g.append(share * totals[k] / 100.0 - float(frac @ mask))
@@ -388,7 +409,8 @@ def _run_template_nsga3(
         nz = [j for j in np.argsort(frac)[::-1] if frac[j] > 1e-6]
         blend = {names[j]: round(float(frac[j]) * 100, 2) for j in nz}
         blend = {k: v for k, v in blend.items() if v > 0}
-        blend[WATER] = round(100.0 - sum(blend.values()), 2)
+        if water_qs:
+            blend[WATER] = round(100.0 - sum(blend.values()), 2)
         key = tuple(sorted((k, round(v, 1)) for k, v in blend.items()))
         if key in seen:
             continue
@@ -815,6 +837,20 @@ def run_pareto_optimization(
             result = ParetoResult(success=False, frontier=[], recommended=None, n_solutions=0,
                                   backend="none",
                                   error_msg="product_template needs pymoo (NSGA-III); it is not installed.")
+        elif not result.success and (min_bio > 0 or min_perf > 0) and "No ingredients" not in (result.error_msg or ""):
+            # Say how far the data can go, so the user knows what to relax
+            try:
+                probe = _run_template_nsga3(pool, template, max_cost, 0.0, 0.0, n_gen=80, pop_size=60,
+                                            group_bounds=group_bounds, ingredient_caps=caps)
+                if probe is not None and probe.success and probe.frontier:
+                    best_bio = max(s.bio_pct for s in probe.frontier)
+                    best_perf = max(s.perf_score for s in probe.frontier)
+                    result.error_msg = (f"No {template['product_type']} blend meets bio-based ≥ {min_bio:g}% and "
+                                        f"performance ≥ {min_perf:g} with this ingredient pool. Best reachable: "
+                                        f"bio-based {best_bio:.1f}%, performance {best_perf:.1f} (not both at once "
+                                        f"necessarily). Relax min_bio / min_perf.")
+            except Exception:
+                pass
         notes.append(f"Product template {template['product_type']}: "
                      + "; ".join(f"{p['name']} {'q.s. ' if p['name'] == template['qs_phase'] else ''}"
                                  f"{p['min_pct']:g}-{p['max_pct']:g}%" for p in template["phases"] if p["required"]))

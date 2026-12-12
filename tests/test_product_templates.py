@@ -30,7 +30,9 @@ def test_templates_are_consistent():
         assert t["product_type"] == name
         names = [p["name"] for p in t["phases"]]
         assert t["qs_phase"] in names
-        roles = [r for p in t["phases"] for r in p["functions_allowed"]]
+        # A role may be in two phases only when name filters split it between them
+        roles = [r for p in t["phases"] if not p.get("include_name_patterns")
+                 for r in p["functions_allowed"]]
         assert len(roles) == len(set(roles)), f"{name}: a role is in two phases"
         lo = sum(p["min_pct"] for p in t["phases"] if p["name"] != t["qs_phase"] and p["required"])
         qs = next(p for p in t["phases"] if p["name"] == t["qs_phase"])
@@ -129,9 +131,8 @@ def test_functional_system_has_no_coverage():
     assert all(s.function_coverage is None for s in r.frontier)
 
 
-def test_vertical_without_template_unchanged():
-    pool = filter_db_by_vertical(DB, "food")
-    r = run_pareto_optimization(pool, 4.0, 85.0, 0.0, vertical="food")
+def test_no_vertical_has_no_coverage():
+    r = run_pareto_optimization(PC, 10.0, 80.0, 0.0)
     assert r.product_template is None
     assert all(s.function_coverage is None for s in r.frontier)
 
@@ -143,5 +144,78 @@ def test_template_and_target_function_conflict():
 
 
 def test_unknown_template():
-    r = _run("ag_ec")
-    assert not r.success and "ow_cream" in r.error_msg
+    r = _run("no_such_product")
+    assert not r.success and "ow_cream" in r.error_msg and "ag_ec" in r.error_msg
+
+
+# ── Step 4: every vertical ───────────────────────────────────────────────────
+
+from modules.product_templates import DEFAULT_TEMPLATE_BY_VERTICAL  # noqa: E402
+
+VERTICALS = ["personal_care", "industrial", "fabric_laundry", "agricultural",
+             "paint_coatings", "pharmaceutical", "food"]
+
+
+def test_every_vertical_has_three_templates_and_a_default():
+    for v in VERTICALS:
+        names = {t["product_type"] for t in list_templates(v)}
+        assert len(names) >= 3, v
+        assert DEFAULT_TEMPLATE_BY_VERTICAL[v] in names
+
+
+@pytest.mark.parametrize("name,primary,vertical,role", [
+    ("Polyethylene Glycol 400", "Pharma Solubilizer", "pharmaceutical", "solvent"),
+    ("Microcrystalline Cellulose PH102", "Pharma Filler/Disintegrant", "pharmaceutical", "filler"),
+    ("Magnesium Stearate (pharma)", "Pharma Lubricant", "pharmaceutical", "lubricant"),
+    ("Sodium Metasilicate", "Industrial Cleaner/Builder", "industrial", "builder"),
+    ("Sodium Xylenesulfonate", "Industrial Hydrotrope", "industrial", "coupling"),
+    ("Protease (subtilisin)", "Stain Removal Enzyme", "fabric_laundry", "enzyme"),
+    ("Fragrance (citrus bio)", "Fabric/Personal Care Fragrance", "fabric_laundry", "fragrance"),
+    ("Titanium Dioxide (rutile)", "Paint/Coatings Pigment/Opacifier", "paint_coatings", "pigment"),
+    ("Cobalt Dryer", "Paint/Coatings Drier", "paint_coatings", "drier"),
+    ("Tocopherols Mixed (food)", "Food Antioxidant", "food", "active"),
+    ("Pea Protein Isolate", "Food Protein/Emulsifier", "food", "protein"),
+    ("Methylated Seed Oil", "Agri MSO Adjuvant", "agricultural", "adjuvant"),
+])
+def test_classify_role_other_verticals(name, primary, vertical, role):
+    assert classify_role(name, primary, vertical=vertical) == role
+
+
+def _template_run(name, max_cost=999.0, min_bio=0.0, min_perf=0.0):
+    t = get_template(name)
+    pool = filter_db_by_vertical(DB, t["vertical"])
+    return t, run_pareto_optimization(pool, max_cost, min_bio, min_perf, vertical=t["vertical"],
+                                      product_template=name)
+
+
+@pytest.mark.parametrize("name", [n for n, t in PRODUCT_TEMPLATES.items() if t["vertical"] != "personal_care"])
+def test_every_template_builds_complete_blends(name):
+    t, r = _template_run(name)
+    assert r.success and r.frontier, r.error_msg
+    ranges = {p["name"]: p for p in t["phases"]}
+    for sol in r.frontier:
+        assert abs(sum(sol.blend.values()) - 100.0) < 0.2
+        assert (WATER in sol.blend) == t["water_based"]
+        for ph, c in sol.function_coverage.items():
+            if ranges[ph]["required"]:
+                assert c["status"] == "met", (name, ph, c)
+            assert c["status"] in ("met", "optional"), (name, ph, c)
+
+
+def test_non_water_qs_phase_takes_the_remainder():
+    t, r = _template_run("ag_ec")
+    qs = next(p for p in t["phases"] if p["name"] == t["qs_phase"])
+    for sol in r.frontier:
+        total = sum(sol.phase_breakdown[t["qs_phase"]].values())
+        assert qs["min_pct"] - 0.6 <= total <= qs["max_pct"] + 0.6
+
+
+def test_tablet_filler_has_no_oils():
+    _t, r = _template_run("ir_tablet")
+    for sol in r.frontier:
+        assert not any("oil" in k.lower() or "triglycer" in k.lower() for k in sol.blend)
+
+
+def test_infeasible_targets_say_what_is_reachable():
+    _t, r = _template_run("latex_paint_interior", min_bio=60.0, min_perf=80.0)
+    assert not r.success and "Best reachable" in r.error_msg
