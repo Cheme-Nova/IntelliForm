@@ -54,6 +54,11 @@ class DigitalTwinRequest(BaseModel):
     vertical: str = "all"
     grid_region: str = "US"
     compare_scales: bool = False
+    # Supplies the process when manufacturing_process is omitted, and the target pH
+    product_template: Optional[str] = None
+    # Sets the electricity grid factor (overrides grid_region), e.g. "India", "US", "Germany"
+    production_country: Optional[str] = None
+    target_ph: Optional[float] = None
 
 class SDLProtocolRequest(BaseModel):
     blend: Dict[str, float]
