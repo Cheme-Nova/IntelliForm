@@ -233,6 +233,14 @@ def _weighted(items: List[IngredientProps], attr: str) -> Optional[float]:
     return sum(p * v for p, v in vals) / tot if tot else None
 
 
+def hlb_balance(props: List[IngredientProps]) -> Tuple[Optional[float], Optional[float]]:
+    """(emulsifier system HLB, oil phase required HLB), each weight-averaged;
+    None where the blend has no data for it."""
+    emuls = [i for i in props if i.role == "emulsifier"]
+    lipids = [i for i in props if i.required_hlb is not None]
+    return _weighted(emuls, "hlb"), _weighted(lipids, "required_hlb")
+
+
 def build_process(
     blend: Dict[str, float],
     db: pd.DataFrame,
@@ -404,9 +412,7 @@ def build_process(
     # ── Emulsion: HLB match ──────────────────────────────────────────────────
     if process == "emulsification":
         emuls = [i for i in props if i.role == "emulsifier"]
-        lipids = [i for i in props if i.required_hlb is not None]
-        hlb = _weighted(emuls, "hlb")
-        req = _weighted(lipids, "required_hlb")
+        hlb, req = hlb_balance(props)
         if emuls and hlb is None:
             notes.append("No HLB data for the emulsifiers in this blend; HLB match not checked.")
         elif emuls and req is not None:
