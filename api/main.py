@@ -132,17 +132,43 @@ def health():
         ]
     }
 
+VERTICAL_KEYS = [
+    "personal_care",
+    "industrial",
+    "agricultural",
+    "pharmaceutical",
+    "food",
+    "fabric_laundry",
+    "paint_coatings",
+]
+
+
 @app.get("/api/v1/verticals")
-def get_verticals():
-    return [
-        "personal_care",
-        "industrial",
-        "agricultural",
-        "pharmaceutical",
-        "food",
-        "fabric_laundry",
-        "paint_coatings",
-    ]
+def get_verticals(include_templates: bool = False):
+    """Vertical keys. With include_templates=true, a list of
+    {vertical, product_templates, default_template} instead."""
+    if not include_templates:
+        return list(VERTICAL_KEYS)
+    from modules.product_templates import list_templates, DEFAULT_TEMPLATE_BY_VERTICAL
+    return [{"vertical": v,
+             "product_templates": [t["product_type"] for t in list_templates(v)],
+             "default_template": DEFAULT_TEMPLATE_BY_VERTICAL.get(v)} for v in VERTICAL_KEYS]
+
+
+@app.get("/api/v1/product-templates")
+def get_product_templates(vertical: Optional[str] = None):
+    """Finished-product templates with their phase ranges."""
+    from modules.product_templates import list_templates
+    return list_templates(_canonicalize_vertical(vertical) if vertical else None)
+
+
+@app.get("/api/v1/product-templates/{name}")
+def get_product_template(name: str):
+    from modules.product_templates import get_template
+    t = get_template(name)
+    if t is None:
+        raise HTTPException(status_code=404, detail=f"Unknown product template '{name}'")
+    return t
 
 @app.get("/api/v1/failure-types")
 def get_failure_types():
@@ -231,6 +257,7 @@ def optimize_pareto(req: ParetoRequest):
             target_function=req.target_function,
             exclude_ingredients=req.exclude_ingredients,
             exclude_ethoxylates=req.exclude_ethoxylates,
+            product_template=req.product_template,
             max_single_ingredient_pct=req.max_single_ingredient_pct,
         )
         return _serialize(result)
