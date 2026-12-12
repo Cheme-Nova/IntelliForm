@@ -117,6 +117,7 @@ PRODUCT_TEMPLATES: Dict[str, dict] = {
         "qs_phase": "Water",
         "process": "emulsification",
         "water_based": True,
+        "target_ph": 5.5,
         "phases": [
             _phase("Water", ["water"], 60.0, 80.0, True, max_ingredients=1),
             _phase("Humectant", ["humectant"], 2.0, 8.0, True, max_ingredients=2),
@@ -135,6 +136,7 @@ PRODUCT_TEMPLATES: Dict[str, dict] = {
         "qs_phase": "Water",
         "process": "emulsification",
         "water_based": True,
+        "target_ph": 5.5,
         "phases": [
             _phase("Water", ["water"], 70.0, 88.0, True, max_ingredients=1),
             _phase("Humectant", ["humectant"], 2.0, 6.0, True, max_ingredients=2),
@@ -153,6 +155,7 @@ PRODUCT_TEMPLATES: Dict[str, dict] = {
         "qs_phase": "Water",
         "process": "blending",
         "water_based": True,
+        "target_ph": 5.5,
         "exclude_name_patterns": [r"\bsulfate\b", r"\bsulphate\b"],
         "phases": [
             _phase("Water", ["water"], 65.0, 85.0, True, max_ingredients=1),
