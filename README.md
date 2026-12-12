@@ -29,6 +29,7 @@ The methodology is peer-reviewed: *From Benchmark to Production: A Surrogate-Ass
 * **Regulatory Intelligence:** Integrated QSAR modeling and regulatory screening (v0.9+).
 * **Agentic Reliability:** Local JSON normalization and contradiction filtering to ensure "pilot-ready" outputs.
 * **Manufacturing Digital Twin (v1.6):** Simulate the process timeline, energy/CO2, yield, and scale-up risks for a formulation from lab → bench → pilot → production batch sizes.
+* **Finished-Product Templates:** Build complete products (O/W cream, laundry liquid, EC, latex paint, tablet, beverage and more; 21 templates across 7 verticals) inside phase ranges, with completeness scoring and a composition-aware manufacturing simulation. See [docs/product-templates.md](docs/product-templates.md).
 * **Self-Driving Lab (SDL) Integration (v1.6):** Generate liquid-handling protocols (Opentrons OT-2 / generic) for automated lab hardware, then ingest measured results to auto-detect spec failures and propose the next blend via Closed-Loop Reformulation Intelligence™.
 
 ---
