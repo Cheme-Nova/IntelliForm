@@ -282,6 +282,14 @@ def test_beverage_hlb_matched_when_it_has_oil():
         assert h is not None and abs(h - req) <= tol["tolerance"] + 0.05 and h >= tol["min_hlb"] - 0.05
 
 
+def test_food_oils_have_required_hlb_data():
+    food = filter_db_by_vertical(DB, "food")
+    oils = {p.name: p for p in ingredient_props({n: 1.0 for n in food["Ingredient"]}, food) if p.role == "oil"}
+    for name in ("Caprylic Acid (food)", "Capric Acid (food)", "Arachidic Acid (food)",
+                 "Behenic Acid (food)", "Medium Chain Fatty Acid Blend"):
+        assert "required HLB" not in oils[name].defaulted, name
+
+
 def test_preservatives_weak_at_target_ph_are_excluded(cream):
     for sol in cream.frontier:
         assert not {"Sodium Benzoate", "Levulinic Acid (bio)"} & set(sol.blend), sol.blend

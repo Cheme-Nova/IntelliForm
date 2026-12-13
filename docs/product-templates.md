@@ -18,7 +18,7 @@ Templates live in `modules/product_templates.py`. Their ranges are starting valu
 
 `ow_cream`, `ow_lotion` and `plant_based_beverage` set `hlb_match`. Every blend's emulsifier system HLB (weight-averaged over its emulsifiers) must be within ±2 of the oil phase's required HLB (weight-averaged over its oils and fatty lipids). It must also be at least 8 for the creams, since below that an emulsifier system favours a water-in-oil emulsion, and at least 7 for the beverage, where proteins co-emulsify. The beverage's oil phase is optional, so a blend without oil is not matched.
 
-HLB and required-HLB values come from `data/ingredient_process_props.csv`, the same data the manufacturing simulation checks, so a template blend does not get an HLB-mismatch risk. Oils without a required-HLB value default to 7; that includes every food oil today. Emulsifiers without an HLB value (sodium caseinate, quillaja, yucca, OSA starch) are left out of these templates. The run's notes give the recommended blend's two values.
+HLB and required-HLB values come from `data/ingredient_process_props.csv`, the same data the manufacturing simulation checks, so a template blend does not get an HLB-mismatch risk. Oils without a required-HLB value default to 7. Among food oils, the fatty acids and the MCT blend have values (15–16 and 11, by analogy with the tabulated personal-care fatty acids and MCT); encapsulated omega-3 and plant sterol esters still use the default. Emulsifiers without an HLB value (sodium caseinate, quillaja, yucca, OSA starch) are left out of these templates. The run's notes give the recommended blend's two values.
 
 ## pH adjuster in the O/W cream
 
