@@ -280,3 +280,9 @@ def test_beverage_hlb_matched_when_it_has_oil():
             continue
         h, req = hlb_balance(ingredient_props(sol.blend, food))
         assert h is not None and abs(h - req) <= tol["tolerance"] + 0.05 and h >= tol["min_hlb"] - 0.05
+
+
+def test_preservatives_weak_at_target_ph_are_excluded(cream):
+    for sol in cream.frontier:
+        assert not {"Sodium Benzoate", "Levulinic Acid (bio)"} & set(sol.blend), sol.blend
+    assert any("not effective at target pH" in n for n in cream.notes)

@@ -64,6 +64,7 @@ TRANSFER_KWH_PER_KG = 0.002
 DEFAULT_CP = {"water": 4.18, "humectant": 2.4, "oil": 2.0, "emulsifier": 2.0,
               "thickener": 1.8, "surfactant": 2.5, "secondary_surfactant": 2.5}
 DEFAULT_REQUIRED_HLB = 7.0          # typical vegetable oil, O/W
+PRESERVATIVE_PH_MARGIN = 0.3        # target pH this close to a preservative's limit is flagged
 DEFAULT_HEAT_LIMIT = {"active": 40.0, "fragrance": 40.0}
 
 # Roles by phase in a hot process
@@ -437,7 +438,7 @@ def build_process(
                     "Preservative ineffective at final pH", "High",
                     f"{i.name} works only up to pH {i.effective_ph_max:g}; target pH is {target_ph:g}. "
                     f"Lower the pH or switch to a pH-independent preservative."))
-            elif target_ph > i.effective_ph_max - 0.3:
+            elif target_ph > i.effective_ph_max - PRESERVATIVE_PH_MARGIN:
                 risks.append(ModelRisk(
                     "Preservative at the edge of its pH range", "Medium",
                     f"{i.name} works up to pH {i.effective_ph_max:g}; target pH {target_ph:g} leaves little "
