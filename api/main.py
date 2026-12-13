@@ -566,6 +566,8 @@ class CarbonPassportRequest(BaseModel):
     cn_code: Optional[str] = None            # EU Combined Nomenclature code, drives CBAM scope
     production_site: Optional[str] = None
     production_country: Optional[str] = None
+    manufacturing_process: Optional[str] = None
+    product_template: Optional[str] = None   # passed to the digital twin for Scope 2 energy
 
 class SDSRequest(BaseModel):
     blend: Dict[str, Any]
@@ -608,6 +610,8 @@ def export_carbon_passport(req: CarbonPassportRequest):
             cn_code=req.cn_code,
             production_site=req.production_site,
             production_country=req.production_country,
+            manufacturing_process=req.manufacturing_process or "default",
+            product_template=req.product_template,
         )
         return {"json": passport_to_json(passport)}
     except Exception as e:
@@ -1025,6 +1029,9 @@ def digital_twin_simulate(req: DigitalTwinRequest):
                 manufacturing_process=req.manufacturing_process,
                 manufacturing_route=req.manufacturing_route,
                 vertical=req.vertical, grid_region=req.grid_region,
+                product_template=req.product_template,
+                production_country=req.production_country,
+                target_ph=req.target_ph,
             )
         else:
             result = simulate_manufacturing(
@@ -1033,6 +1040,9 @@ def digital_twin_simulate(req: DigitalTwinRequest):
                 manufacturing_process=req.manufacturing_process,
                 manufacturing_route=req.manufacturing_route,
                 vertical=req.vertical, grid_region=req.grid_region,
+                product_template=req.product_template,
+                production_country=req.production_country,
+                target_ph=req.target_ph,
             )
         return _serialize(result)
     except Exception as e:

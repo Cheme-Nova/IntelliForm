@@ -223,6 +223,7 @@ class ProcessStep:
     temperature_C: float
     critical_control_point: bool
     notes: str
+    energy_kwh: float = 0.0   # per step; 0 for the legacy per-kg model
 
 
 @dataclass
@@ -251,6 +252,15 @@ class DigitalTwinResult:
     output_kg: float
     scale_up_risks: List[ScaleUpRisk]
     notes: str
+    # Composition-aware model (emulsification / blending); see modules.process_model
+    composition_aware: bool = False
+    process_temperature_C: Optional[float] = None
+    energy_kwh_per_kg: Optional[float] = None
+    production_country: Optional[str] = None
+    grid_region: Optional[str] = None
+    grid_factor_kgco2_per_kwh: Optional[float] = None
+    product_template: Optional[str] = None
+    defaulted_properties: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -292,6 +302,9 @@ def simulate_manufacturing(
     manufacturing_route: Optional[str] = None,
     vertical: str = "all",
     grid_region: str = "US",
+    product_template: Optional[str] = None,
+    production_country: Optional[str] = None,
+    target_ph: Optional[float] = None,
 ) -> DigitalTwinResult:
     """
     Simulate the manufacturing process for a formulation at a given batch size.
@@ -305,12 +318,30 @@ def simulate_manufacturing(
         manufacturing_route: free-form route string (from optimizer/pharma modules)
         vertical: industry vertical — used as a fallback hint for process selection
         grid_region: electricity grid region for CO2/cost (see carbon_passport.GRID_FACTORS)
+        product_template: finished-product template (e.g. "ow_cream"); supplies the
+            process when manufacturing_process is not given, and the target pH
+        production_country: sets the grid factor (overrides grid_region)
+        target_ph: final product pH, for the preservative check (default: the template's)
+
+    Emulsification and blending use the composition-aware model in
+    modules.process_model: heating, cooling and shear energy from the blend's
+    ingredients and the vessel, plus HLB, heat-damage, shear, viscosity and
+    preservative-pH risks. Other processes keep the per-kg energy intensities.
 
     Returns:
         DigitalTwinResult with process timeline, energy/CO2, yield, and scale-up risks.
     """
+    from modules import product_templates as pt
+    from modules.process_model import build_process, grid_region_for
+
+    template = pt.get_template(product_template) if product_template else None
     process = _resolve_process(manufacturing_process, manufacturing_route)
-    if process == "blending" and not manufacturing_process and not manufacturing_route:
+    if not manufacturing_process and not manufacturing_route and template is not None:
+        process = template["process"]
+    elif process == "blending" and not manufacturing_process and not manufacturing_route \
+            and vertical != "pharmaceutical":
+        process = _infer_process(blend, db)
+    elif process == "blending" and not manufacturing_process and not manufacturing_route:
         # Vertical-based fallback when nothing else is known
         vertical_defaults = {
             "personal_care": "emulsification",
@@ -347,9 +378,33 @@ def simulate_manufacturing(
     # Assume one shift (8h effective) per batch slot; allow for changeover
     batches_per_day = round(max(24.0 / (total_hr + 1.0), 0.1), 2)
 
-    # ── Energy & CO2 (reuse carbon_passport intensities) ────────────────────
-    energy_kwh_per_kg = PROCESS_ENERGY.get(process, PROCESS_ENERGY["default"])
-    energy_kwh = energy_kwh_per_kg * batch_kg
+    # ── Composition-aware model (replaces the step templates and per-kg energy)
+    model = None
+    if process in ("emulsification", "blending") and blend:
+        if target_ph is None and template is not None:
+            target_ph = template.get("target_ph")
+        model = build_process(blend, db, process, batch_kg, tier, target_ph=target_ph)
+        steps = [ProcessStep(order=i, name=s.name, duration_min=s.duration_min,
+                             temperature_C=s.temperature_C, critical_control_point=s.ccp,
+                             notes=s.notes, energy_kwh=s.energy_kwh)
+                 for i, s in enumerate(model.steps, start=1)]
+        # Parallel steps (oil phase heated in its own vessel) overlap the step before
+        total_min = 0.0
+        for k, s in enumerate(model.steps):
+            if s.parallel and k > 0:
+                total_min += max(0.0, s.duration_min - model.steps[k - 1].duration_min)
+            else:
+                total_min += s.duration_min
+        total_hr = total_min / 60.0
+        batches_per_day = round(max(24.0 / (total_hr + 1.0), 0.1), 2)
+
+    # ── Energy & CO2 ─────────────────────────────────────────────────────────
+    if production_country:
+        grid_region = grid_region_for(production_country, grid_region)
+    if model is not None:
+        energy_kwh = model.energy_kwh
+    else:
+        energy_kwh = PROCESS_ENERGY.get(process, PROCESS_ENERGY["default"]) * batch_kg
     grid_factor = GRID_FACTORS.get(grid_region, GRID_FACTORS["Global"])
     co2_kg = energy_kwh * grid_factor
     price = ENERGY_PRICE_USD_PER_KWH.get(grid_region, ENERGY_PRICE_USD_PER_KWH["Global"])
@@ -367,6 +422,8 @@ def simulate_manufacturing(
     for risk in SCALE_UP_RISKS.values():
         if process not in risk["trigger_processes"]:
             continue
+        if model is not None and risk["factor"] == "Mixing time scale-up" and process == "emulsification":
+            continue   # covered by the computed shear and cooling times
         if tier == "lab":
             continue  # not yet scaling
         level = "High" if tier == "production" else "Medium"
@@ -386,12 +443,27 @@ def simulate_manufacturing(
                        f"consider in-line homogenization for batches >1,000 kg.",
         ))
 
-    notes = (
-        f"Resolved manufacturing process: {process.replace('_', ' ')}. "
-        f"Scale tier: {tier_cfg['label']} ({tier_cfg['vessel']}). "
-        f"Cycle time scales with batch size via a cube-root mixing-time heuristic "
-        f"(reference batch: 50 kg)."
-    )
+    if model is not None:
+        # Composition risks apply at every scale, lab included
+        risks.extend(ScaleUpRisk(factor=r.factor, risk_level=r.level, mitigation=r.mitigation)
+                     for r in model.risks)
+        notes = (
+            f"Resolved manufacturing process: {process.replace('_', ' ')}"
+            + (f" (from the {template['product_type']} template)" if template is not None
+               and not manufacturing_process and not manufacturing_route else "")
+            + f". Scale tier: {tier_cfg['label']} ({tier_cfg['vessel']}). "
+            f"Composition-aware model: step times from jacket heat transfer and shear scale-up, "
+            f"energy from heating, cooling and shear. " + " ".join(model.notes)
+            + (f" Grid: {grid_region} ({grid_factor} kgCO2/kWh)"
+               + (f" for {production_country}." if production_country else "."))
+        )
+    else:
+        notes = (
+            f"Resolved manufacturing process: {process.replace('_', ' ')}. "
+            f"Scale tier: {tier_cfg['label']} ({tier_cfg['vessel']}). "
+            f"Cycle time scales with batch size via a cube-root mixing-time heuristic "
+            f"(reference batch: 50 kg)."
+        )
 
     track("digital_twin_simulated", {
         "batch_kg": batch_kg, "process": process, "tier": tier, "vertical": vertical,
@@ -415,7 +487,26 @@ def simulate_manufacturing(
         output_kg=output_kg,
         scale_up_risks=risks,
         notes=notes,
+        composition_aware=model is not None,
+        process_temperature_C=model.process_temperature_C if model is not None else None,
+        energy_kwh_per_kg=round(energy_kwh / batch_kg, 5) if batch_kg else None,
+        production_country=production_country,
+        grid_region=grid_region,
+        grid_factor_kgco2_per_kwh=grid_factor,
+        product_template=template["product_type"] if template is not None else None,
+        defaulted_properties=model.defaulted if model is not None else [],
     )
+
+
+def _infer_process(blend: Dict[str, float], db: pd.DataFrame) -> str:
+    """Emulsification when the blend has both an emulsifier and an oil phase."""
+    from modules.process_model import ingredient_props
+    roles = {}
+    for i in ingredient_props(blend, db):
+        roles[i.role] = roles.get(i.role, 0.0) + i.pct
+    if roles.get("emulsifier", 0) > 0 and roles.get("oil", 0) >= 1.0:
+        return "emulsification"
+    return "blending"
 
 
 def compare_scales(
@@ -426,6 +517,9 @@ def compare_scales(
     vertical: str = "all",
     grid_region: str = "US",
     scales_kg: Optional[List[float]] = None,
+    product_template: Optional[str] = None,
+    production_country: Optional[str] = None,
+    target_ph: Optional[float] = None,
 ) -> ScaleComparison:
     """
     Run the digital twin across lab → pilot → production scale points so users
@@ -440,6 +534,8 @@ def compare_scales(
             manufacturing_process=manufacturing_process,
             manufacturing_route=manufacturing_route,
             vertical=vertical, grid_region=grid_region,
+            product_template=product_template, production_country=production_country,
+            target_ph=target_ph,
         )
         for kg in scales_kg
     ]

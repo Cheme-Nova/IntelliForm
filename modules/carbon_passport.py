@@ -498,6 +498,9 @@ def generate_carbon_passport(
     cn_code: Optional[str] = None,
     production_site: Optional[str] = None,
     production_country: Optional[str] = None,
+    product_template: Optional[str] = None,
+    energy_kwh_per_kg: Optional[float] = None,
+    use_simulation: bool = True,
 ) -> CarbonPassport:
     """
     Generate a full Carbon Passport for a formulation batch.
@@ -516,6 +519,13 @@ def generate_carbon_passport(
         manufacturing_process:  Process type (blending / emulsification / etc.)
         grid_region:            Manufacturing electricity grid (US / EU / UK / …)
         supplier_regions:       {ingredient: region} for transport calculation
+        production_country:     sets the electricity grid (overrides grid_region)
+        product_template:       finished-product template, passed to the digital twin
+        energy_kwh_per_kg:      manufacturing energy to use as is (e.g. from an earlier
+                                digital-twin run); skips the simulation
+        use_simulation:         take Scope 2 energy from the composition-aware digital
+                                twin at this batch size (default). False restores the
+                                per-kg PROCESS_ENERGY constant.
 
     Returns:
         CarbonPassport — ISO 14067-compliant PCF with full audit provenance.
@@ -591,7 +601,28 @@ def generate_carbon_passport(
     scope3_per_kg = total_scope3 / batch_kg
 
     # ── Scope 2: manufacturing energy ─────────────────────────────────────────
-    energy_kwh_per_kg = PROCESS_ENERGY.get(manufacturing_process, PROCESS_ENERGY["default"])
+    scope2_source = "per-kg process constant"
+    if production_country:
+        from modules.process_model import grid_region_for
+        grid_region = grid_region_for(production_country, grid_region)
+    if energy_kwh_per_kg is not None:
+        scope2_source = "supplied energy (kWh/kg)"
+    elif use_simulation:
+        try:
+            from modules.digital_twin import simulate_manufacturing
+            sim = simulate_manufacturing(
+                blend, db, batch_kg=batch_kg,
+                manufacturing_process=None if manufacturing_process == "default" else manufacturing_process,
+                product_template=product_template, grid_region=grid_region)
+            if sim.composition_aware:
+                energy_kwh_per_kg = sim.energy_kwh_per_kg
+                manufacturing_process = sim.manufacturing_process
+                scope2_source = (f"digital twin ({sim.manufacturing_process}, {sim.scale_label} scale, "
+                                 f"composition-aware)")
+        except Exception as exc:   # never let the simulation block a passport
+            scope2_source = f"per-kg process constant (simulation failed: {type(exc).__name__})"
+    if energy_kwh_per_kg is None:
+        energy_kwh_per_kg = PROCESS_ENERGY.get(manufacturing_process, PROCESS_ENERGY["default"])
     grid_factor       = GRID_FACTORS.get(grid_region, GRID_FACTORS["Global"])
     scope2_per_kg     = energy_kwh_per_kg * grid_factor
     scope1_per_kg     = scope2_per_kg * 0.02
@@ -629,6 +660,9 @@ def generate_carbon_passport(
         "net_emissions_tco2e_per_tonne":      round(total_pcf, 4),
         "production_site":                   site,
         "production_country":                country,
+        "manufacturing_energy_kwh_per_kg":   round(energy_kwh_per_kg, 5),
+        "manufacturing_energy_source":       scope2_source,
+        "electricity_grid":                  f"{grid_region} ({grid_factor} kgCO2eq/kWh)",
         "reporting_period":                  datetime.now().strftime("%Y"),
         "methodology":                       (
             "ISO 14067:2018 + GHG Protocol Product Standard + "
