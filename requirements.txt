@@ -1,4 +1,5 @@
 # IntelliForm™ v1.5 Requirements
+-c constraints.txt   # exact numpy/scipy/pandas/pymoo versions
 
 # Core UI
 streamlit>=1.32.0

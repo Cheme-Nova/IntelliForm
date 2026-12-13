@@ -1,0 +1,9 @@
+# Exact versions for the optimizer's numeric stack.
+# NSGA-III runs with a fixed seed, but its results still change between
+# pymoo/numpy releases, so unpinned installs (CI, Render) recommended
+# different blends than local runs. These versions support Python 3.9-3.12.
+# Upgrade them together, and rerun the Dec 11 comparison when you do.
+numpy==2.0.2
+scipy==1.13.1
+pandas==2.3.3
+pymoo==0.6.1.5

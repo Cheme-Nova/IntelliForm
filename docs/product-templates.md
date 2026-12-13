@@ -101,4 +101,10 @@ If a template run finds no blend that meets the bio-based and performance minimu
 - The agricultural data has no dispersants or thickeners, so there is no suspension concentrate (SC) template yet.
 - Winning blends reflect the database's performance scores, which can favor unusual choices (for example thymol as a tablet active). Treat every result as a starting point for bench work.
 
+## Reproducible results
+
+NSGA-III runs with a fixed seed, but its results also depend on the pymoo, numpy, scipy and pandas versions. `constraints.txt` pins them, and both requirements files and the Render build use it, so the same request gives the same blends locally (Python 3.9 or 3.11), in CI and on Render. Before the pins, the same O/W cream request (max $10/kg, at least 80% bio-based, no ethoxylates) found 4 blends on Render and recommended an $8.56/kg squalane cream, while local runs found 22 blends and recommended a $3.00/kg cream.
+
+When you upgrade these libraries, change them together in `constraints.txt` and rerun the Dec 11 comparison, since recommended blends will change.
+
 See [dec11-before-after.md](dec11-before-after.md) for the Dec 11 test runs repeated on this code.
