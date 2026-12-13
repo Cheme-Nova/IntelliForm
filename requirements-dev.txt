@@ -1,6 +1,7 @@
 # Lean dependency set for tests, CI and the devcontainer.
 # Skips the heavy optional stacks (chemprop/torch, botorch, graphiti, brightway2),
 # which IntelliForm falls back from when they are not installed.
+-c constraints.txt   # exact numpy/scipy/pandas/pymoo versions
 numpy>=1.24.0
 pandas>=2.0.0
 scipy>=1.11.0
