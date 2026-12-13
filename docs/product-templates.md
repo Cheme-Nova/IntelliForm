@@ -22,6 +22,8 @@ Templates live in `modules/product_templates.py`. Their ranges are starting valu
 
 `ow_cream` requires a pH adjuster phase (0.05–0.5%), at least half of it from a real pH adjuster rather than a chelator alone, so the blend can hold the pH (target 5.5) that pH-dependent preservatives need. Other templates keep it optional.
 
+In any template with a target pH, preservatives that work only up to within 0.3 of that pH are left out (at pH 5.5: sodium benzoate and levulinic acid), the same margin at which the manufacturing simulation flags them. The run's notes list them.
+
 ## Completeness scoring
 
 Every finished-product run returns, per solution:

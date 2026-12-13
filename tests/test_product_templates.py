@@ -259,3 +259,9 @@ def test_recommended_cream_has_no_ph_risk(cream):
     from modules.digital_twin import simulate_manufacturing
     d = simulate_manufacturing(cream.recommended.blend, DB, batch_kg=1000, product_template="ow_cream")
     assert not any("pH" in x.factor for x in d.scale_up_risks), [x.factor for x in d.scale_up_risks]
+
+
+def test_preservatives_weak_at_target_ph_are_excluded(cream):
+    for sol in cream.frontier:
+        assert not {"Sodium Benzoate", "Levulinic Acid (bio)"} & set(sol.blend), sol.blend
+    assert any("not effective at target pH" in n for n in cream.notes)
