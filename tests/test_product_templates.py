@@ -219,3 +219,28 @@ def test_tablet_filler_has_no_oils():
 def test_infeasible_targets_say_what_is_reachable():
     _t, r = _template_run("latex_paint_interior", min_bio=60.0, min_perf=80.0)
     assert not r.success and "Best reachable" in r.error_msg
+
+
+# ── HLB matching (O/W emulsions) ─────────────────────────────────────────────
+
+from modules.process_model import hlb_balance, ingredient_props  # noqa: E402
+
+
+@pytest.mark.parametrize("template", ["ow_cream", "ow_lotion"])
+def test_emulsifier_hlb_matches_oil_phase(template):
+    r = _run(template)
+    assert r.success and r.frontier
+    tol = PRODUCT_TEMPLATES[template]["hlb_match"]
+    for sol in r.frontier:
+        h, req = hlb_balance(ingredient_props(sol.blend, PC))
+        assert h is not None and req is not None
+        assert abs(h - req) <= tol["tolerance"] + 0.05, (sol.blend, h, req)
+        assert h >= tol["min_hlb"] - 0.05, (sol.blend, h)
+    assert any("HLB" in n for n in r.notes)
+
+
+def test_recommended_cream_has_no_hlb_risk():
+    from modules.digital_twin import simulate_manufacturing
+    r = _run("ow_cream")
+    d = simulate_manufacturing(r.recommended.blend, DB, batch_kg=1000, product_template="ow_cream")
+    assert not any("HLB" in x.factor for x in d.scale_up_risks)

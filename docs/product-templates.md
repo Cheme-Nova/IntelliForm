@@ -14,6 +14,10 @@ Templates live in `modules/product_templates.py`. Their ranges are starting valu
 
 **Basis.** Cost includes water. Bio-based % and performance are reported on the non-water basis, since water carries no carbon and no performance of its own.
 
+## HLB matching for O/W emulsions
+
+`ow_cream` and `ow_lotion` set `hlb_match`. Every blend's emulsifier system HLB (weight-averaged over its emulsifiers) must be within ±2 of the oil phase's required HLB (weight-averaged over its oils and fatty lipids), and at least 8: below that an emulsifier system favours a water-in-oil emulsion. HLB and required-HLB values come from `data/ingredient_process_props.csv`, the same data the manufacturing simulation checks, so a template blend does not get an HLB-mismatch risk. Oils without a required-HLB value default to 7. Emulsifiers without an HLB value are left out of these templates. The run's notes give the recommended blend's two values.
+
 ## Completeness scoring
 
 Every finished-product run returns, per solution:
@@ -78,7 +82,7 @@ curl -s -X POST "$API/api/v1/optimize/pareto" -H 'Content-Type: application/json
 If a template run finds no blend that meets the bio-based and performance minimums, the error reports the best values the ingredient pool can reach, so you know what to relax. At the vertical default targets this happens for:
 
 - `latex_paint_interior`: the paint default needs 60% bio-based; titanium dioxide has none, so the pool reaches about 53%.
-- `ow_lotion`: the pool reaches 98.7% bio-based or performance 81.8, but not both above the defaults (95, 82).
+- `ow_lotion`: with HLB matching, the pool reaches performance 80.8, just under the personal-care default of 82. (`ow_cream` still finds blends at the defaults, but not once PEG, Ceteareth and Steareth are also excluded.)
 
 ## Known limits
 

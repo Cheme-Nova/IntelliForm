@@ -226,6 +226,9 @@ PRODUCT_TEMPLATES: Dict[str, dict] = {
         "process": "emulsification",
         "water_based": True,
         "target_ph": 5.5,
+        # Emulsifier system HLB within ±2 of the oil phase's required HLB, and
+        # at least 8: below that an emulsifier system favours W/O (Griffin)
+        "hlb_match": {"tolerance": 2.0, "min_hlb": 8.0},
         "phases": [
             _phase("Water", ["water"], 60.0, 80.0, True, max_ingredients=1),
             _phase("Humectant", ["humectant"], 2.0, 8.0, True, max_ingredients=2),
@@ -245,6 +248,7 @@ PRODUCT_TEMPLATES: Dict[str, dict] = {
         "process": "emulsification",
         "water_based": True,
         "target_ph": 5.5,
+        "hlb_match": {"tolerance": 2.0, "min_hlb": 8.0},
         "phases": [
             _phase("Water", ["water"], 70.0, 88.0, True, max_ingredients=1),
             _phase("Humectant", ["humectant"], 2.0, 6.0, True, max_ingredients=2),

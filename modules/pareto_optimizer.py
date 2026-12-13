@@ -283,8 +283,26 @@ def _run_template_nsga3(
 
     names_s = pool["Ingredient"].astype(str)
 
+    # HLB match (O/W emulsions): per-ingredient HLB and required HLB, from the
+    # same property data the manufacturing simulation checks.
+    hlb_cfg = template.get("hlb_match")
+    if hlb_cfg:
+        from modules.process_model import ingredient_props
+        by = {p.name: p for p in ingredient_props({n: 1.0 for n in names_s}, pool)}
+        hlb_v = np.array([by[n].hlb if n in by and by[n].hlb is not None else np.nan for n in names_s])
+        req_v = np.array([by[n].required_hlb if n in by and by[n].required_hlb is not None else np.nan
+                          for n in names_s])
+        emul_m = (roles == "emulsifier").to_numpy() & ~np.isnan(hlb_v)
+        lipid_m = ~np.isnan(req_v)
+        hlb_v, req_v = np.nan_to_num(hlb_v), np.nan_to_num(req_v)
+        hlb_tol = float(hlb_cfg.get("tolerance", 2.0))
+        hlb_min = float(hlb_cfg.get("min_hlb", 0.0))
+
     def candidates(p) -> np.ndarray:
         ok = roles.isin(p["functions_allowed"])
+        if hlb_cfg and "emulsifier" in p["functions_allowed"]:
+            # Only emulsifiers with a known HLB, so the match can be checked
+            ok &= pd.Series(emul_m | (roles != "emulsifier").to_numpy(), index=roles.index)
         if p.get("include_name_patterns"):
             ok &= names_s.str.contains("|".join(p["include_name_patterns"]), case=False, regex=True)
         if p.get("exclude_name_patterns"):
@@ -367,7 +385,7 @@ def _run_template_nsga3(
 
     capped = (np.where(np.isfinite(ingredient_caps))[0]
               if ingredient_caps is not None else np.array([], dtype=int))
-    n_constr = 5 + len(anchors) + len(group_bounds) + len(capped)
+    n_constr = 5 + len(anchors) + len(group_bounds) + len(capped) + (2 if hlb_cfg else 0)
 
     class TemplateProblem(Problem):
         def __init__(self):
@@ -389,6 +407,14 @@ def _run_template_nsga3(
                     g.append(float(frac @ mask) - ub)
                 for j in capped:
                     g.append(frac[j] - ingredient_caps[j])
+                if hlb_cfg:
+                    we, wl = float(frac @ emul_m), float(frac @ lipid_m)
+                    if we > 0 and wl > 0:
+                        h = (frac * emul_m) @ hlb_v / we
+                        g.append(abs(h - (frac * lipid_m) @ req_v / wl) - hlb_tol)
+                        g.append(hlb_min - h)
+                    else:
+                        g += [10.0, 10.0]
                 G[i] = g
             out["F"] = F; out["G"] = G
 
@@ -855,6 +881,17 @@ def run_pareto_optimization(
                      + "; ".join(f"{p['name']} {'q.s. ' if p['name'] == template['qs_phase'] else ''}"
                                  f"{p['min_pct']:g}-{p['max_pct']:g}%" for p in template["phases"] if p["required"]))
         notes.append("Bio-based % and performance are on the non-water basis; cost includes water.")
+        if template.get("hlb_match"):
+            tol = template["hlb_match"].get("tolerance", 2.0)
+            msg = f"Emulsifier system HLB matched to the oil phase's required HLB within ±{tol:g}"
+            if template["hlb_match"].get("min_hlb"):
+                msg += f", and at least {template['hlb_match']['min_hlb']:g} for an O/W emulsion"
+            if result.recommended is not None:
+                from modules.process_model import ingredient_props, hlb_balance
+                h, r = hlb_balance(ingredient_props(result.recommended.blend, pool))
+                if h is not None and r is not None:
+                    msg += f" (recommended blend: {h:.1f} vs {r:.1f})"
+            notes.append(msg + "; emulsifiers without HLB data are left out.")
         return _finish(result, pool, notes, names, template, scored_by_default=False)
 
     nsga3_error = None
