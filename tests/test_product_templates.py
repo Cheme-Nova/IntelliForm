@@ -298,3 +298,9 @@ def test_plant_based_beverage_has_no_animal_ingredients():
     for sol in r.frontier:
         assert not [k for k in sol.blend if animal.search(k)], sol.blend
     assert any("Whey Protein Isolate" in n for n in r.notes)
+
+
+def test_preservatives_weak_at_target_ph_are_excluded(cream):
+    for sol in cream.frontier:
+        assert not {"Sodium Benzoate", "Levulinic Acid (bio)"} & set(sol.blend), sol.blend
+    assert any("not effective at target pH" in n for n in cream.notes)

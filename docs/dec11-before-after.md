@@ -22,18 +22,18 @@ Oleic acid and beeswax are now emulsifiers only when neutralized, so the notes l
 
 | | Before | After, no template | After, `product_template=ow_cream` |
 |---|---|---|---|
-| Pareto blends | 21 | 21 | 21 |
-| Blends with water | 0 | 0 | 21 (69.9–79.9%) |
-| Preservative / thickener | none required | scored as missing | every blend: 0.73–0.81% / 0.20–1.56% |
-| pH adjuster | not required | not required | every blend: 0.07–0.16% |
+| Pareto blends | 21 | 21 | 24 |
+| Blends with water | 0 | 0 | 24 (74.0–80.0%) |
+| Preservative / thickener | none required | scored as missing | every blend: 0.56–1.00% / 0.23–0.59% |
+| pH adjuster | not required | not required | every blend: 0.05–0.13% |
 | Max D-sorbitol in a blend | 70.7% | 70.7% | 0% |
-| Performance range | 74.5–85.8 | 0–40.0 (capped) | 76.2–81.3 |
-| Recommended | Lauryl glucoside (and) glycerol 87.6, citric acid 5.8, + 4 minor | D-sorbitol 70.7, sodium lauroyl oat amino acids 11.1, + 6 minor | Water 78.1, caprylic/capric triglyceride 16.1, lecithin 1.51, sodium PCA 1.18, polyglyceryl-10 laurate 1.12, polyglutamic acid 0.85, caprylic acid 0.42, grapefruit seed extract 0.33, cetearyl alcohol 0.18, sclerotium gum 0.09, gluconolactone 0.08, tetrasodium EDDS 0.02 |
-| Cost / bio / perf | $4.22/kg, 96.4%, 84.2 | $4.09/kg, 99.9%, 31.9 | $1.75/kg, 98.1%, 79.3 |
+| Performance range | 74.5–85.8 | 0–40.0 (capped) | 74.7–80.8 |
+| Recommended | Lauryl glucoside (and) glycerol 87.6, citric acid 5.8, + 4 minor | D-sorbitol 70.7, sodium lauroyl oat amino acids 11.1, + 6 minor | Water 74.3, caprylic/capric triglyceride 16.9, lecithin 3.42, sodium PCA 1.75, sucrose laurate 1.74, saccharide isomerate 0.92, caprylhydroxamic acid 0.38, neem leaf extract 0.30, stearic acid 0.12, guar gum 0.11, succinic acid 0.06, citric acid 0.03 |
+| Cost / bio / perf | $4.22/kg, 96.4%, 84.2 | $4.09/kg, 99.9%, 31.9 | $2.02/kg, 98.1%, 79.2 |
 
 Without a template the optimizer still returns the same kind of blends, but they are scored as an O/W cream: every one misses required functions and is capped at 40, and the notes say so and suggest passing `product_template`. The actual Dec 11 top pick (lauryl glucoside (and) glycerol 62.6 / rhamnolipid 36.9 / sal butter 0.5, perf 83.4) meets none of the six required phases and now scores 0.
 
-With the template, every blend has all seven required phases in range, including a pH adjuster (at least half of that phase from a real pH adjuster, not a chelator alone), and its emulsifier system is HLB-matched to its oil phase: within ±2 of the oil phase's required HLB, and at least 8, as an O/W emulsion needs. The recommended blend pairs lecithin (HLB 7) with polyglyceryl-10 laurate (HLB 14.5) for a system HLB of 10.2 against a required 11.0, and holds pH with gluconolactone.
+With the template, every blend has all seven required phases in range, including a pH adjuster (at least half of that phase from a real pH adjuster, not a chelator alone), and its emulsifier system is HLB-matched to its oil phase: within ±2 of the oil phase's required HLB, and at least 8, as an O/W emulsion needs. Preservatives that work only up to within 0.3 of the target pH 5.5 (sodium benzoate, levulinic acid) are left out. The recommended blend pairs lecithin (HLB 7) with sucrose laurate (HLB 15) for a system HLB of 9.7 against a required 11.0, is preserved with caprylhydroxamic acid (effective to pH 8), and holds pH with succinic and citric acid.
 
 ## Run 3: scale-up (`compare_scales=true`)
 
@@ -41,16 +41,16 @@ kg CO2 per kg of product, US grid unless noted:
 
 | Batch | Before: Run 2 blend | After: same blend | After: ow_cream blend, US | After: ow_cream blend, India |
 |---|---|---|---|---|
-| 1 kg | 0.0300 | 0.0600 | 0.0900 | 0.1600 |
-| 50 kg | 0.0308 | 0.0392 | 0.0534 | 0.0988 |
-| 1 t | 0.0309 | 0.0195 | 0.0347 | 0.0641 |
-| 10 t | 0.0309 | 0.0169 | 0.0302 | 0.0558 |
+| 1 kg | 0.0300 | 0.0600 | 0.1000 | 0.1800 |
+| 50 kg | 0.0308 | 0.0392 | 0.0592 | 0.1092 |
+| 1 t | 0.0309 | 0.0195 | 0.0397 | 0.0733 |
+| 10 t | 0.0309 | 0.0169 | 0.0346 | 0.0638 |
 
 | | Before | After: ow_cream blend |
 |---|---|---|
-| Steps | Charge, low-shear mix, QC | Charge, heat water phase to 70 °C, heat oil phase to 70 °C, high-shear emulsify, cool to 40 °C, add cool-down phase, cool to 30 °C, QC |
-| Energy | 0.08 kWh/kg at every scale | 0.22 kWh/kg (1 kg) to 0.078 kWh/kg (10 t), from heating, shear and cooling for this composition |
-| Cycle time | 0.54 h (1 kg) to 3.71 h (10 t) | 0.85 h to 5.11 h |
+| Steps | Charge, low-shear mix, QC | Charge, heat water phase to 79 °C, heat oil phase to 79 °C, high-shear emulsify, cool to 40 °C, add cool-down phase, cool to 30 °C, QC |
+| Energy | 0.08 kWh/kg at every scale | 0.25 kWh/kg (1 kg) to 0.090 kWh/kg (10 t), from heating, shear and cooling for this composition |
+| Cycle time | 0.54 h (1 kg) to 3.71 h (10 t) | 0.89 h to 5.86 h |
 | Risks flagged | Mixing time | Heat transfer rate, foaming; no HLB or preservative-pH risk |
 
 Energy per kg now falls with scale, as equipment efficiency rises, and the grid follows `production_country`. The carbon passport takes Scope 2 from this simulation.
@@ -59,7 +59,7 @@ Energy per kg now falls with scale, as equipment efficiency rises, and the grid 
 
 | Test | Result |
 |---|---|
-| Run 2 with `ow_cream`: water q.s. 60–80%, preservative 0.5–1.5%, a thickener, no phase out of range | Pass (21 of 21 blends) |
+| Run 2 with `ow_cream`: water q.s. 60–80%, preservative 0.5–1.5%, a thickener, no phase out of range | Pass (24 of 24 blends) |
 | Run 2 without a template: the old surfactant-only pick scores ≤ 40 and the notes flag missing functions | Pass (scores 0; notes list the missing phases) |
 | Run 1: no free oleic acid unless a neutralizer is present | Pass |
 | `exclude_ethoxylates=true` removes every ethoxylate without a name list | Pass |
