@@ -132,3 +132,8 @@ SSL (Sodium Stearoyl Lactylate),50,,10.0,,,,,same as cosmetic sodium stearoyl la
 Sucrose Cocoate,,,15.0,,,,,high-HLB sucrose ester
 Acacia Gum (Arabic),,,8.0,,,,,hydrocolloid emulsifier; tabulated HLB about 8
 Gum Arabic (food grade),,,8.0,,,,,hydrocolloid emulsifier; tabulated HLB about 8
+Caprylic Acid (food),16,,,16,,,,fatty acid; required HLB by analogy with lauric acid (16)
+Capric Acid (food),31,,,16,,,,fatty acid; required HLB by analogy with lauric acid (16)
+Arachidic Acid (food),75,,,15,,,,fatty acid; required HLB by analogy with stearic acid (15)
+Behenic Acid (food),80,,,15,,,,fatty acid; required HLB by analogy with stearic acid (15)
+Medium Chain Fatty Acid Blend,,,,11,,,,labelled an MCT blend; same required HLB as caprylic/capric triglyceride (11)
