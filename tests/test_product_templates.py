@@ -290,6 +290,16 @@ def test_food_oils_have_required_hlb_data():
         assert "required HLB" not in oils[name].defaulted, name
 
 
+def test_plant_based_beverage_has_no_animal_ingredients():
+    import re
+    _t, r = _template_run("plant_based_beverage")
+    assert r.success and r.frontier
+    animal = re.compile(r"whey|casein|\begg\b|albumen|gelatin|omega-3", re.I)
+    for sol in r.frontier:
+        assert not [k for k in sol.blend if animal.search(k)], sol.blend
+    assert any("Whey Protein Isolate" in n for n in r.notes)
+
+
 def test_preservatives_weak_at_target_ph_are_excluded(cream):
     for sol in cream.frontier:
         assert not {"Sodium Benzoate", "Levulinic Acid (bio)"} & set(sol.blend), sol.blend
