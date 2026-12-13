@@ -1,5 +1,34 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from typing import Optional, List, Dict, Any
+
+LIMIT_FIELDS = ("max_cost", "min_bio", "min_perf")
+
+
+class _LimitsRequest(BaseModel):
+    """Optimizer request whose limits may be sent inside ``constraints`` or at
+    the top level. Top-level limits used to be dropped silently, so the
+    vertical's defaults applied instead; now they are folded into
+    ``constraints``, and conflicting values in both places are rejected."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _fold_top_level_limits(cls, data):
+        if not isinstance(data, dict):
+            return data
+        top = {k: data[k] for k in LIMIT_FIELDS if k in data and data[k] is not None}
+        if not top:
+            return data
+        data = {k: v for k, v in data.items() if k not in LIMIT_FIELDS}
+        constraints = dict(data.get("constraints") or {})
+        for key, value in top.items():
+            if key in constraints and constraints[key] is not None and constraints[key] != value:
+                raise ValueError(
+                    f"{key} given twice with different values: {value!r} at the top level "
+                    f"and {constraints[key]!r} in constraints"
+                )
+            constraints[key] = value
+        data["constraints"] = constraints
+        return data
 
 class FormulateRequest(BaseModel):
     input_text: str
@@ -8,7 +37,7 @@ class FormulateRequest(BaseModel):
     opt_mode: str = "auto"
     constraints: Optional[Dict[str, Any]] = {}
 
-class ParetoRequest(BaseModel):
+class ParetoRequest(_LimitsRequest):
     vertical: str
     constraints: Optional[Dict[str, Any]] = {}
     n_solutions: int = 10
@@ -24,13 +53,13 @@ class ParetoRequest(BaseModel):
     product_template: Optional[str] = None
     max_single_ingredient_pct: Optional[float] = None
 
-class BayesianRequest(BaseModel):
+class BayesianRequest(_LimitsRequest):
     vertical: str
     constraints: Optional[Dict[str, Any]] = {}
     n_iterations: int = 5
     state: Optional[Dict[str, Any]] = None
 
-class MOBORequest(BaseModel):
+class MOBORequest(_LimitsRequest):
     vertical: str
     constraints: Optional[Dict[str, Any]] = {}
     n_iterations: int = 5
