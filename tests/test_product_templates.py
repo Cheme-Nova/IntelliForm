@@ -259,3 +259,24 @@ def test_recommended_cream_has_no_ph_risk(cream):
     from modules.digital_twin import simulate_manufacturing
     d = simulate_manufacturing(cream.recommended.blend, DB, batch_kg=1000, product_template="ow_cream")
     assert not any("pH" in x.factor for x in d.scale_up_risks), [x.factor for x in d.scale_up_risks]
+
+
+def test_food_emulsifiers_have_hlb_data():
+    food = filter_db_by_vertical(DB, "food")
+    props = [p for p in ingredient_props({n: 1.0 for n in food["Ingredient"]}, food) if p.role == "emulsifier"]
+    known = {p.name for p in props if p.hlb is not None}
+    assert {"Lecithin (food grade)", "Mono/Diglycerides (food)", "DATEM",
+            "SSL (Sodium Stearoyl Lactylate)", "Sucrose Cocoate"} <= known
+    assert len(known) >= 13
+
+
+def test_beverage_hlb_matched_when_it_has_oil():
+    t, r = _template_run("plant_based_beverage")
+    assert r.success and r.frontier
+    tol = t["hlb_match"]
+    food = filter_db_by_vertical(DB, "food")
+    for sol in r.frontier:
+        if not sol.phase_breakdown.get("Oil"):
+            continue
+        h, req = hlb_balance(ingredient_props(sol.blend, food))
+        assert h is not None and abs(h - req) <= tol["tolerance"] + 0.05 and h >= tol["min_hlb"] - 0.05
