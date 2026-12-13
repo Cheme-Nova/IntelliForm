@@ -288,3 +288,9 @@ def test_food_oils_have_required_hlb_data():
     for name in ("Caprylic Acid (food)", "Capric Acid (food)", "Arachidic Acid (food)",
                  "Behenic Acid (food)", "Medium Chain Fatty Acid Blend"):
         assert "required HLB" not in oils[name].defaulted, name
+
+
+def test_preservatives_weak_at_target_ph_are_excluded(cream):
+    for sol in cream.frontier:
+        assert not {"Sodium Benzoate", "Levulinic Acid (bio)"} & set(sol.blend), sol.blend
+    assert any("not effective at target pH" in n for n in cream.notes)
