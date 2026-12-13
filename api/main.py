@@ -230,6 +230,7 @@ def optimize_pareto(req: ParetoRequest):
             vertical=vertical,
             target_function=req.target_function,
             exclude_ingredients=req.exclude_ingredients,
+            exclude_ethoxylates=req.exclude_ethoxylates,
             max_single_ingredient_pct=req.max_single_ingredient_pct,
         )
         return _serialize(result)

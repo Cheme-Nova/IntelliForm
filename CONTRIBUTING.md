@@ -128,6 +128,11 @@ When adding rows to `data/ingredients_db.csv`:
 | `Performance_Score` | 0–100 composite score (foaming 40% + mildness 40% + compatibility 20%). Document how you scored it. |
 | `Stock_kg` | ChemRich NJ current stock or 0 if unknown. |
 | `REACH_Flag` | Green / Amber / Red based on ECHA database status. |
+| `Function` | Free-text role label, kept for display and backward compatibility. |
+| `Primary_Function` | The role the ingredient performs on its own. Only this column decides membership in a `target_function` system (emulsifier, surfactant, ...). Usually equal to `Function`. |
+| `Secondary_Function` | A role it supports but cannot fill alone, e.g. `Co-emulsifier` for cetearyl alcohol, `Preservative Booster` for caprylyl glycol. Blank if none. |
+| `Function_Requires` | Condition the secondary role needs, e.g. `neutralized` for free fatty acids that emulsify only as soaps. Blank if none. |
+| `Ethoxylated` | `True` for PEGs, -eth names, polysorbates, poloxamers, laureth sulfates and other EO-derived ingredients; drives `exclude_ethoxylates`. |
 
 **Do not add** petroleum-derived ingredients, ingredients on SVHC lists, or ingredients with Amber/Red REACH status without flagging them clearly.
 
