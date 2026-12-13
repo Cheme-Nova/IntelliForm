@@ -103,7 +103,17 @@ If a template run finds no blend that meets the bio-based and performance minimu
 
 ## Reproducible results
 
-NSGA-III runs with a fixed seed, but its results also depend on the pymoo, numpy, scipy and pandas versions. `constraints.txt` pins them, and both requirements files and the Render build use it, so the same request gives the same blends locally (Python 3.9 or 3.11), in CI and on Render. Before the pins, the same O/W cream request (max $10/kg, at least 80% bio-based, no ethoxylates) found 4 blends on Render and recommended an $8.56/kg squalane cream, while local runs found 22 blends and recommended a $3.00/kg cream.
+NSGA-III runs with a fixed seed, but its results also depend on the pymoo, numpy, scipy and pandas versions and on the machine. `constraints.txt` pins the libraries, and both requirements files and the Render build use it. On one machine, the same request then gives the same blends on Python 3.9 and 3.11. Results can still differ between machines, such as macOS on ARM and Render's Linux on x86. Every blend still meets the template and the constraints; what differs is which ones the optimizer finds.
+
+The O/W cream request below (max $10/kg, at least 80% bio-based, no ethoxylates) shows both effects:
+
+| Where | Libraries | Blends | Recommended cream |
+|---|---|---|---|
+| macOS ARM | pinned | 22 | $3.00/kg, performance 80.0 |
+| macOS ARM | unpinned (pymoo 0.6.2, numpy 2.4.6, pandas 3.1.2) | 23 | $2.36/kg, performance 79.3 |
+| Render, Linux x86 | pinned | 25 | $4.15/kg, performance 80.2 |
+
+Send the limits inside `constraints` (`{"constraints": {"max_cost": 10, "min_bio": 80, "min_perf": 0}}`). The API ignores top-level `max_cost`, `min_bio` and `min_perf` and applies the vertical's defaults instead.
 
 When you upgrade these libraries, change them together in `constraints.txt` and rerun the Dec 11 comparison, since recommended blends will change.
 
