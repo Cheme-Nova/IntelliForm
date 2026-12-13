@@ -19,6 +19,9 @@ class ParetoRequest(BaseModel):
     # Drop every ingredient flagged Ethoxylated in the database (PEGs, -eth
     # names, polysorbates, ...) without listing names.
     exclude_ethoxylates: bool = False
+    # Build a finished product inside a template's phases (e.g. "ow_cream");
+    # see GET /api/v1/product-templates. Not combinable with target_function.
+    product_template: Optional[str] = None
     max_single_ingredient_pct: Optional[float] = None
 
 class BayesianRequest(BaseModel):

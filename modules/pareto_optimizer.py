@@ -37,6 +37,10 @@ class ParetoSolution:
     perf_score: float
     eco_score: Optional[float]    # filled by EcoMetrics if available
     solution_id: int              # index on frontier, 0 = most balanced
+    # Finished-product scoring (see modules.product_templates); None in
+    # functional-system mode and for verticals with no product template.
+    function_coverage: Optional[Dict[str, dict]] = None
+    phase_breakdown: Optional[Dict[str, Dict[str, float]]] = None
 
 
 @dataclass
@@ -50,6 +54,7 @@ class ParetoResult:
     error_msg: Optional[str] = None
     notes: List[str] = field(default_factory=list)   # constraints applied, pool info
     pool_size: Optional[int] = None
+    product_template: Optional[str] = None   # template the blends were built or scored against
 
 
 # ── NSGA-III backend (pymoo) ──────────────────────────────────────────────────
@@ -228,6 +233,177 @@ def _run_nsga3(
         n_solutions=len(solutions),
         backend="nsga3",
     )
+
+
+# ── Product-template NSGA-III ─────────────────────────────────────────────────
+
+def _run_template_nsga3(
+    pool: pd.DataFrame,
+    template: dict,
+    max_cost: float,
+    min_bio: float,
+    min_perf: float,
+    n_gen: int = 200,
+    pop_size: int = 100,
+    group_bounds: Optional[List[Tuple[str, np.ndarray, float]]] = None,
+    ingredient_caps: Optional[np.ndarray] = None,
+) -> Optional[ParetoResult]:
+    """NSGA-III inside a product template's phase structure.
+
+    Decision vector: one total (wt %) per non-q.s. phase, then for each phase
+    `max_ingredients` slots of (candidate pick, ratio). A slot whose ratio is
+    under 1/4 of the phase's largest is dropped, so a phase can hold one
+    ingredient or several, never slivers; picks that repeat merge. The phase
+    total is split across the slots in proportion to their ratios. Optional
+    phases below 0.05% are dropped; the q.s. phase (water) takes the rest.
+    Phase totals and the q.s. range are hard constraints, so a blend outside
+    any phase range is infeasible, not merely penalized.
+
+    Cost includes water. Bio-based % and performance are on the non-water
+    basis: water carries no carbon and no performance of its own.
+    Returns None if pymoo is not installed.
+    """
+    from modules.product_templates import assign_roles, WATER, WATER_COST_USD_KG
+    try:
+        from pymoo.algorithms.moo.nsga3 import NSGA3
+        from pymoo.core.problem import Problem
+        from pymoo.optimize import minimize
+        from pymoo.util.ref_dirs import get_reference_directions
+        from pymoo.termination import get_termination
+    except ImportError:
+        return None
+
+    group_bounds = group_bounds or []
+    pool = pool.reset_index(drop=True)
+    roles = assign_roles(pool)
+    qs_name = template["qs_phase"]
+    qs = next(p for p in template["phases"] if p["name"] == qs_name)
+
+    # Candidates per phase (each ingredient belongs to at most one phase)
+    phases, cand = [], []
+    for p in template["phases"]:
+        if p["name"] == qs_name:
+            continue
+        idx = np.where(roles.isin(p["functions_allowed"]).to_numpy())[0]
+        if len(idx) == 0:
+            if p["required"]:
+                return ParetoResult(
+                    success=False, frontier=[], recommended=None, n_solutions=0, backend="nsga3_template",
+                    error_msg=f"No ingredients available for required phase '{p['name']}' "
+                              f"({', '.join(p['functions_allowed'])}) after exclusions.")
+            continue
+        phases.append(p); cand.append(idx)
+
+    names = pool["Ingredient"].tolist()
+    costs = pool["Cost_USD_kg"].to_numpy(dtype=float)
+    bios = pool["Bio_based_pct"].to_numpy(dtype=float)
+    perfs = pool["Performance_Score"].to_numpy(dtype=float)
+    n_ing = len(names)
+    P = len(phases)
+    slots = [min(p.get("max_ingredients", 3), len(c)) for p, c in zip(phases, cand)]
+    offsets = np.cumsum([0] + [2 * m for m in slots])    # (pick, ratio) per slot
+    n_var = P + int(offsets[-1])
+
+    xl = np.zeros(n_var); xu = np.ones(n_var)
+    for k, p in enumerate(phases):
+        xl[k] = p["min_pct"] if p["required"] else 0.0
+        xu[k] = p["max_pct"]
+        base = P + offsets[k]
+        xu[base: base + slots[k]] = len(cand[k]) - 1e-9    # pick: floor -> candidate index
+        xl[base + slots[k]: base + 2 * slots[k]] = 0.05    # ratio
+
+    anchors = []   # (phase k, mask over pool of anchor roles, min share)
+    for k, p in enumerate(phases):
+        a = p.get("anchor")
+        if a:
+            anchors.append((k, roles.isin(a["functions"]).to_numpy(dtype=float), float(a["min_share"])))
+
+    def decode(x: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        """-> (fraction per pool ingredient, effective phase totals in %)."""
+        frac = np.zeros(n_ing)
+        totals = np.zeros(P)
+        for k, p in enumerate(phases):
+            t = float(x[k])
+            if not p["required"] and t < 0.05:
+                continue
+            m = slots[k]
+            base = P + offsets[k]
+            picks = np.clip(x[base: base + m].astype(int), 0, len(cand[k]) - 1)
+            ratio = x[base + m: base + 2 * m]
+            use = ratio >= 0.25 * ratio.max()
+            share = np.zeros(len(cand[k]))
+            np.add.at(share, picks[use], ratio[use])
+            frac[cand[k]] += t / 100.0 * share / share.sum()
+            totals[k] = t
+        return frac, totals
+
+    def metrics(frac):
+        active = frac.sum()
+        water = 1.0 - active
+        cost = float(frac @ costs + water * WATER_COST_USD_KG)
+        bio = float(frac @ bios / active) if active > 0 else 0.0
+        perf = float(frac @ perfs / active) if active > 0 else 0.0
+        return water, cost, bio, perf
+
+    capped = (np.where(np.isfinite(ingredient_caps))[0]
+              if ingredient_caps is not None else np.array([], dtype=int))
+    n_constr = 5 + len(anchors) + len(group_bounds) + len(capped)
+
+    class TemplateProblem(Problem):
+        def __init__(self):
+            super().__init__(n_var=n_var, n_obj=3, n_ieq_constr=n_constr, xl=xl, xu=xu)
+
+        def _evaluate(self, X, out, *args, **kwargs):
+            F = np.zeros((len(X), 3)); G = np.zeros((len(X), n_constr))
+            TOL = 0.5
+            for i, x in enumerate(X):
+                frac, totals = decode(x)
+                water, cost, bio, perf = metrics(frac)
+                F[i] = (cost, -bio, -perf)
+                g = [qs["min_pct"] - water * 100, water * 100 - qs["max_pct"],
+                     cost - max_cost, (min_bio - TOL) - bio, (min_perf - TOL) - perf]
+                for k, mask, share in anchors:
+                    g.append(share * totals[k] / 100.0 - float(frac @ mask))
+                for _l, mask, ub in group_bounds:
+                    g.append(float(frac @ mask) - ub)
+                for j in capped:
+                    g.append(frac[j] - ingredient_caps[j])
+                G[i] = g
+            out["F"] = F; out["G"] = G
+
+    ref_dirs = get_reference_directions("das-dennis", 3, n_partitions=6)
+    algorithm = NSGA3(pop_size=max(len(ref_dirs), pop_size), ref_dirs=ref_dirs)
+    res = minimize(TemplateProblem(), algorithm, get_termination("n_gen", n_gen), seed=42, verbose=False)
+
+    if res.X is None or len(res.X) == 0:
+        return ParetoResult(
+            success=False, frontier=[], recommended=None, n_solutions=0, backend="nsga3_template",
+            error_msg="No blend fits every phase range and the cost / bio-based / performance "
+                      "targets; try relaxing constraints.")
+
+    X = np.atleast_2d(res.X)
+    solutions, seen = [], set()
+    for x in X:
+        frac, _totals = decode(x)
+        nz = [j for j in np.argsort(frac)[::-1] if frac[j] > 1e-6]
+        blend = {names[j]: round(float(frac[j]) * 100, 2) for j in nz}
+        blend = {k: v for k, v in blend.items() if v > 0}
+        blend[WATER] = round(100.0 - sum(blend.values()), 2)
+        key = tuple(sorted((k, round(v, 1)) for k, v in blend.items()))
+        if key in seen:
+            continue
+        seen.add(key)
+        _water, cost, bio, perf = metrics(frac)
+        solutions.append(ParetoSolution(
+            blend=dict(sorted(blend.items(), key=lambda kv: -kv[1])),
+            cost_per_kg=round(cost, 2), bio_pct=round(bio, 1), perf_score=round(perf, 1),
+            eco_score=None, solution_id=len(solutions)))
+
+    frontier = _pareto_filter(solutions)
+    for i, s in enumerate(frontier):
+        s.solution_id = i
+    return ParetoResult(success=True, frontier=frontier, recommended=_topsis_select(frontier),
+                        n_solutions=len(frontier), backend="nsga3_template")
 
 
 # ── Weighted-sum enumeration fallback ────────────────────────────────────────
@@ -479,7 +655,10 @@ def _fill_eco_scores(result: "ParetoResult", db: pd.DataFrame) -> None:
         return
     for sol in result.frontier:
         try:
-            eco = compute_ecometrics(sol.blend, db)
+            # Eco-metrics describe the ingredients, not the water they sit in
+            dry = {k: v for k, v in sol.blend.items() if k != "Water"}
+            tot = sum(dry.values()) or 1.0
+            eco = compute_ecometrics({k: v * 100.0 / tot for k, v in dry.items()}, db)
             if eco is not None:
                 sol.eco_score = round(float(eco.eco_score), 1)
         except Exception:
@@ -501,6 +680,7 @@ def run_pareto_optimization(
     exclude_ethoxylates: bool = False,
     apply_clean_label: bool = True,
     max_single_ingredient_pct: Optional[float] = None,
+    product_template: Optional[str] = None,
 ) -> ParetoResult:
     """
     Run multi-objective Pareto optimization.
@@ -525,9 +705,35 @@ def run_pareto_optimization(
         functional-system mode). With linear objectives the Pareto extremes are
         single pure ingredients; real systems combine complementary components
         (e.g. low- + high-HLB emulsifiers), so a cap forces genuine blends.
+    product_template: build finished products inside a template's phase
+        structure (see modules.product_templates, e.g. "ow_cream"). Water is
+        added as the q.s. phase; every phase stays inside its wt% range.
+        Cannot be combined with target_function.
+    Finished-product scoring: outside functional-system mode, every solution
+    is scored against the template (given, or the vertical's default product
+    when there is one). Performance is multiplied by the share of required
+    phases present, and capped at 40 when a water-based product lacks water
+    or a preservative. Each solution gets function_coverage and phase_breakdown.
     """
+    from modules import product_templates as pt
     notes: List[str] = []
     pool = db
+    template = None
+    if product_template:
+        if target_function:
+            return ParetoResult(
+                success=False, frontier=[], recommended=None, n_solutions=0, backend="none",
+                error_msg="Use either product_template (a finished product) or target_function "
+                          "(a functional system), not both.")
+        template = pt.get_template(product_template)
+        if template is None:
+            return ParetoResult(
+                success=False, frontier=[], recommended=None, n_solutions=0, backend="none",
+                error_msg=f"Unknown product_template '{product_template}'. Available: "
+                          + ", ".join(sorted(pt.PRODUCT_TEMPLATES)))
+        if vertical and template["vertical"] != vertical:
+            notes.append(f"Template '{template['product_type']}' is a {template['vertical']} template; "
+                         f"vertical '{vertical}' was requested")
     try:
         from modules.optimizer import VERTICAL_CONSTRAINTS
         vconf = VERTICAL_CONSTRAINTS.get(vertical or "", {}) if vertical else {}
@@ -566,6 +772,11 @@ def run_pareto_optimization(
         pool = pool[keep]
         notes.append(f"Functional system: pool restricted to {len(pool)} '{target_function}' ingredients")
 
+    if template is not None:
+        pool, dropped = pt.template_pool(pool, template)
+        if dropped:
+            notes.append(f"Excluded by {template['product_type']} template: " + ", ".join(dropped))
+
     pool = pool.reset_index(drop=True)
     names = pool["Ingredient"].tolist()
 
@@ -592,6 +803,24 @@ def run_pareto_optimization(
                 caps[j] = min(caps[j], cap)
                 notes.append(f"Regulatory cap: {nm} ≤ {cap*1e6:g} ppm")
 
+    if template is not None:
+        try:
+            result = _run_template_nsga3(pool, template, max_cost, min_bio, min_perf,
+                                         n_gen=max(n_gen, 150), pop_size=max(pop_size, 100),
+                                         group_bounds=group_bounds, ingredient_caps=caps)
+        except Exception as exc:
+            result = ParetoResult(success=False, frontier=[], recommended=None, n_solutions=0,
+                                  backend="nsga3_template", error_msg=f"{type(exc).__name__}: {exc}")
+        if result is None:
+            result = ParetoResult(success=False, frontier=[], recommended=None, n_solutions=0,
+                                  backend="none",
+                                  error_msg="product_template needs pymoo (NSGA-III); it is not installed.")
+        notes.append(f"Product template {template['product_type']}: "
+                     + "; ".join(f"{p['name']} {'q.s. ' if p['name'] == template['qs_phase'] else ''}"
+                                 f"{p['min_pct']:g}-{p['max_pct']:g}%" for p in template["phases"] if p["required"]))
+        notes.append("Bio-based % and performance are on the non-water basis; cost includes water.")
+        return _finish(result, pool, notes, names, template, scored_by_default=False)
+
     nsga3_error = None
     try:
         nsga3_result = _run_nsga3(pool, max_cost, min_bio, min_perf,
@@ -612,7 +841,37 @@ def run_pareto_optimization(
         if group_bounds:
             notes.append("Weighted-sum fallback does not enforce function limits — review blend levels.")
 
+    default = None if target_function else pt.default_template_for(vertical)
+    return _finish(result, pool, notes, names, default, scored_by_default=True)
+
+
+def _finish(result: ParetoResult, pool: pd.DataFrame, notes: List[str], names: List[str],
+            template: Optional[dict], scored_by_default: bool) -> ParetoResult:
+    """Eco scores, function coverage and the final recommendation."""
+    from modules import product_templates as pt
     _fill_eco_scores(result, pool)
+    if template is not None and result.frontier:
+        short = 0
+        for sol in result.frontier:
+            cov, completeness, unmet = pt.function_coverage(sol.blend, pool, template)
+            sol.function_coverage = cov
+            sol.phase_breakdown = pt.phase_breakdown(sol.blend, pool, template)
+            sol.perf_score = pt.adjusted_performance(sol.perf_score, completeness, unmet, template)
+            short += bool(unmet)
+        result.recommended = _topsis_select(result.frontier)
+        result.product_template = template["product_type"]
+        if scored_by_default:
+            notes.append(f"No product_template given: blends scored as a finished "
+                         f"{template['label']} ({template['product_type']}). Pass product_template "
+                         "to design inside a phase structure, or target_function for a functional system.")
+            if short:
+                notes.append(f"{short} of {len(result.frontier)} blends miss required functions; "
+                             "their performance is scaled down (capped at 40 without water or a preservative).")
+        if result.recommended is not None:
+            missing = [k for k, v in (result.recommended.function_coverage or {}).items()
+                       if v["status"] == "unmet"]
+            if missing:
+                notes.append("Recommended blend is missing: " + ", ".join(missing))
     result.notes = notes + (result.notes or [])
     result.pool_size = len(names)
     return result
