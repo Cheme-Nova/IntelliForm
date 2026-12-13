@@ -237,7 +237,10 @@ PRODUCT_TEMPLATES: Dict[str, dict] = {
             _phase("Thickener / stabilizer", ["thickener"], 0.2, 3.0, True, max_ingredients=2),
             deepcopy(_PRESERVATIVE),
             _phase("Actives", ["active"], 0.0, 5.0, False),
-            deepcopy(_PH),
+            # Required: holds the target pH that pH-dependent preservatives need.
+            # At least half from a real pH adjuster, not a chelator alone.
+            _phase("pH adjuster", ["ph_adjuster", "chelator"], 0.05, 0.5, True, max_ingredients=2,
+                   anchor=(["ph_adjuster"], 0.5)),
         ],
     },
     "ow_lotion": {

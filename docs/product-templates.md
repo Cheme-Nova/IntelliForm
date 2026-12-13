@@ -18,6 +18,12 @@ Templates live in `modules/product_templates.py`. Their ranges are starting valu
 
 `ow_cream` and `ow_lotion` set `hlb_match`. Every blend's emulsifier system HLB (weight-averaged over its emulsifiers) must be within ±2 of the oil phase's required HLB (weight-averaged over its oils and fatty lipids), and at least 8: below that an emulsifier system favours a water-in-oil emulsion. HLB and required-HLB values come from `data/ingredient_process_props.csv`, the same data the manufacturing simulation checks, so a template blend does not get an HLB-mismatch risk. Oils without a required-HLB value default to 7. Emulsifiers without an HLB value are left out of these templates. The run's notes give the recommended blend's two values.
 
+## pH adjuster in the O/W cream
+
+`ow_cream` requires a pH adjuster phase (0.05–0.5%), at least half of it from a real pH adjuster rather than a chelator alone, so the blend can hold the pH (target 5.5) that pH-dependent preservatives need. Other templates keep it optional.
+
+In any template with a target pH, preservatives that work only up to within 0.3 of that pH are left out (at pH 5.5: sodium benzoate and levulinic acid), the same margin at which the manufacturing simulation flags them. The run's notes list them.
+
 ## Completeness scoring
 
 Every finished-product run returns, per solution:
@@ -33,7 +39,7 @@ Performance is scaled by the share of required phases that are met. A water-base
 
 | Vertical | Template | Product | q.s. phase (wt %) | Other required phases (wt %) | Process |
 |---|---|---|---|---|---|
-| personal_care | `ow_cream` (default) | O/W cream | Water 60–80 | Humectant 2–8, Oil 8–25, Emulsifier 2–7, Thickener / stabilizer 0.2–3, Preservative 0.5–1.5 | emulsification |
+| personal_care | `ow_cream` (default) | O/W cream | Water 60–80 | Humectant 2–8, Oil 8–25, Emulsifier 2–7, Thickener / stabilizer 0.2–3, Preservative 0.5–1.5, pH adjuster 0.05–0.5 | emulsification |
 | personal_care | `ow_lotion` | O/W lotion | Water 70–88 | Humectant 2–6, Oil 3–12, Emulsifier 1.5–4, Thickener / stabilizer 0.1–1.5, Preservative 0.5–1.5 | emulsification |
 | personal_care | `sulfate_free_shampoo` | Sulfate-free shampoo | Water 65–85 | Primary surfactant 6–14, Secondary surfactant 2–6, Thickener 0.2–2, Preservative 0.5–1.5 | blending |
 | industrial | `hd_degreaser` (default) | Heavy-duty aqueous degreaser | Water 55–90 | Surfactants 3–12, Solvent / coupler 3–15, Builder 1–8, Chelator 0.5–3 | blending |

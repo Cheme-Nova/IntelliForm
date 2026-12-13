@@ -824,6 +824,16 @@ def run_pareto_optimization(
         pool, dropped = pt.template_pool(pool, template)
         if dropped:
             notes.append(f"Excluded by {template['product_type']} template: " + ", ".join(dropped))
+        target_ph = template.get("target_ph")
+        if target_ph is not None:
+            # Preservatives that would not work, or only just, at the target pH
+            from modules.process_model import ingredient_props, PRESERVATIVE_PH_MARGIN
+            weak = sorted(p.name for p in ingredient_props({n: 1.0 for n in pool["Ingredient"]}, pool)
+                          if p.role in ("preservative", "booster") and p.effective_ph_max is not None
+                          and target_ph > p.effective_ph_max - PRESERVATIVE_PH_MARGIN)
+            if weak:
+                pool = pool[~pool["Ingredient"].isin(weak)]
+                notes.append(f"Excluded preservatives not effective at target pH {target_ph:g}: " + ", ".join(weak))
 
     pool = pool.reset_index(drop=True)
     names = pool["Ingredient"].tolist()
