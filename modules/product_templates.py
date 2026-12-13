@@ -514,6 +514,9 @@ _MORE_TEMPLATES: Dict[str, dict] = {
     "plant_based_beverage": {
         "product_type": "plant_based_beverage", "label": "Plant-based beverage (UHT)", "vertical": "food",
         "qs_phase": "Water", "process": "emulsification", "water_based": True,
+        # Matched only when the blend has oil. Proteins co-emulsify, so the
+        # floor is 7 (lecithin alone) rather than the 8 the creams use.
+        "hlb_match": {"tolerance": 2.0, "min_hlb": 7.0},
         "phases": [
             _phase("Water", ["water"], 82.0, 95.0, True, max_ingredients=1),
             _phase("Protein", ["protein"], 1.0, 5.0, True, max_ingredients=2),

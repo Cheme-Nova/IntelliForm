@@ -409,7 +409,9 @@ def _run_template_nsga3(
                     g.append(frac[j] - ingredient_caps[j])
                 if hlb_cfg:
                     we, wl = float(frac @ emul_m), float(frac @ lipid_m)
-                    if we > 0 and wl > 0:
+                    if wl <= 0:
+                        g += [0.0, 0.0]          # no oil phase in this blend: nothing to match
+                    elif we > 0:
                         h = (frac * emul_m) @ hlb_v / we
                         g.append(abs(h - (frac * lipid_m) @ req_v / wl) - hlb_tol)
                         g.append(hlb_min - h)

@@ -69,6 +69,6 @@ Energy per kg now falls with scale, as equipment efficiency rises, and the grid 
 
 ## Still open
 
-- HLB matching covers `ow_cream` and `ow_lotion`. `plant_based_beverage` is also an emulsion, but the food ingredients have no HLB data yet.
+- Food oils have no required-HLB values yet, so `plant_based_beverage` is matched against the default of 7.
 - Without a template, the recommended blend is still the best-scoring incomplete one. The scores and notes say so, but the optimizer doesn't build a complete product unless a template is passed.
 - The public API serves every new parameter and the template endpoints. The MCP connector's own code is not in this repo, so its tool definitions, including the new `list_product_templates` tool, still need updating where it lives.
