@@ -63,6 +63,8 @@ Performance is scaled by the share of required phases that are met. A water-base
 
 When `manufacturing_process` is omitted, the simulator takes the template's process.
 
+Some templates exclude ingredients by name across every phase: `sulfate_free_shampoo` excludes sulfates, `oral_syrup` excludes solvents and preservatives unsuitable for oral use, and `plant_based_beverage` excludes dairy, egg, gelatin and encapsulated omega-3 (usually fish oil). The run's notes list what was excluded.
+
 ## API and MCP connector
 
 All changes are additive: a call without the new parameters returns the same schema as before.

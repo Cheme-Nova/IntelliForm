@@ -517,6 +517,9 @@ _MORE_TEMPLATES: Dict[str, dict] = {
         # Matched only when the blend has oil. Proteins co-emulsify, so the
         # floor is 7 (lecithin alone) rather than the 8 the creams use.
         "hlb_match": {"tolerance": 2.0, "min_hlb": 7.0},
+        # Plant-based: no dairy, egg or gelatin; encapsulated omega-3 is
+        # usually fish oil.
+        "exclude_name_patterns": [r"whey", r"casein", r"\begg\b", r"albumen", r"gelatin", r"omega-3"],
         "phases": [
             _phase("Water", ["water"], 82.0, 95.0, True, max_ingredients=1),
             _phase("Protein", ["protein"], 1.0, 5.0, True, max_ingredients=2),
