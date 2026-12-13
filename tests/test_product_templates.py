@@ -244,3 +244,18 @@ def test_recommended_cream_has_no_hlb_risk():
     r = _run("ow_cream")
     d = simulate_manufacturing(r.recommended.blend, DB, batch_kg=1000, product_template="ow_cream")
     assert not any("HLB" in x.factor for x in d.scale_up_risks)
+
+
+def test_cream_has_a_real_ph_adjuster(cream):
+    for sol in cream.frontier:
+        assert sol.function_coverage["pH adjuster"]["status"] == "met"
+        phase = sol.phase_breakdown["pH adjuster"]
+        adj = sum(v for k, v in phase.items() if classify_role(
+            k, DB.drop_duplicates("Ingredient").set_index("Ingredient").loc[k, "Primary_Function"]) == "ph_adjuster")
+        assert adj >= 0.5 * sum(phase.values()) - 0.01, phase
+
+
+def test_recommended_cream_has_no_ph_risk(cream):
+    from modules.digital_twin import simulate_manufacturing
+    d = simulate_manufacturing(cream.recommended.blend, DB, batch_kg=1000, product_template="ow_cream")
+    assert not any("pH" in x.factor for x in d.scale_up_risks), [x.factor for x in d.scale_up_risks]
