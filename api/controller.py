@@ -1,4 +1,5 @@
 import os
+import re
 import sys
 
 import pandas as pd
@@ -86,6 +87,96 @@ def _merge_constraints(parsed, constraints, vertical):
     min_bio = _normalize_threshold(constraints.get("min_bio"), base_bio)
     min_perf = _normalize_threshold(constraints.get("min_perf"), base_perf)
     return round(max_cost, 2), round(min_bio, 1), round(min_perf, 1)
+
+
+# Words a user may write for an ingredient family, mapped to the regex that finds it.
+# Matched against the ingredient name, and for "bleach" also the Function column.
+_EXCLUSION_SYNONYMS = {
+    "bleach": r"hypochlorite|chlorine dioxide|isocyanur|percarbonate|perborate|bleach",
+    "chlorine": r"hypochlorite|chlorine|isocyanur",
+    "hypochlorite": r"hypochlorite",
+    "alcohol": r"\bethanol\b|\bmethanol\b|propanol|isopropyl alcohol|\bbutanol\b",
+    "ethanol": r"\bethanol\b",
+    "limonene": r"limonene",
+    "d-limonene": r"limonene",
+    "terpene": r"limonene|terpene|pinene|pine oil",
+    "citrus": r"limonene|citrus|orange oil",
+    "ammonia": r"ammonia|ammonium hydroxide",
+    "phosphate": r"phosphate|polyphosphate",
+    "silicone": r"silicone|siloxane|dimethicone|methicone",
+    "voc": r"\bethanol\b|isopropanol|isopropyl alcohol|acetone|ethyl acetate|butyl acetate",
+    "fragrance": r"fragrance|parfum|essential oil",
+    "dye": r"\bdye\b|colou?r",
+}
+
+_EXCLUSION_LEAD = re.compile(
+    r"\b(?:no|without|exclud(?:e|ing)|avoid(?:ing)?|free of|free from|must not (?:contain|include)|"
+    r"do not use|don't use|not containing)\s+(?:any\s+)?([^.;:!?()]+)",
+    re.IGNORECASE,
+)
+_FREE_SUFFIX = re.compile(r"\b([a-z][a-z0-9\- ]{1,30}?)[- ]free\b", re.IGNORECASE)
+_LIST_SPLIT = re.compile(r",|/|\band\b|\bor\b|\bnor\b|\bno\b|\bor any\b", re.IGNORECASE)
+# A list of excluded items ends where a price, number or new phrase begins ("no dyes, under $6/kg").
+_CLAUSE_END = re.compile(
+    r"\$|\d|\b(?:under|below|less than|for|with|that|which|but|while|in|at)\b", re.IGNORECASE
+)
+_FILLER = {"", "added", "any", "the", "a", "an", "of"}
+
+
+def extract_excluded_terms(input_text):
+    """Return the ingredient terms a brief says to leave out ("no bleach", "ethanol-free", ...)."""
+    text = str(input_text or "")
+    terms = []
+
+    def add(raw):
+        term = re.sub(r"\s+", " ", raw).strip(" -'\"").lower()
+        words = [w for w in term.split(" ") if w not in _FILLER]
+        term = " ".join(words)
+        if 2 <= len(term) <= 40 and term not in terms:
+            terms.append(term)
+
+    for m in _EXCLUSION_LEAD.finditer(text):
+        clause = _CLAUSE_END.split(m.group(1), maxsplit=1)[0]
+        for part in _LIST_SPLIT.split(clause):
+            add(part)
+    for m in _FREE_SUFFIX.finditer(text):
+        add(m.group(1).split(" ")[-1])
+    return terms
+
+
+def _exclusion_regex(term):
+    term = term.lower().strip()
+    if term in _EXCLUSION_SYNONYMS:
+        return _EXCLUSION_SYNONYMS[term]
+    singular = term[:-1] if term.endswith("s") and len(term) > 3 else term
+    if singular in _EXCLUSION_SYNONYMS:
+        return _EXCLUSION_SYNONYMS[singular]
+    return r"\b" + re.escape(singular) + r"(?:e?s)?\b"
+
+
+def apply_exclusions(db, terms):
+    """Drop every ingredient matching an excluded term. Returns (filtered_db, dropped_names)."""
+    if not terms or db.empty:
+        return db, []
+    names = db["Ingredient"].astype(str)
+    functions = db["Function"].astype(str) if "Function" in db.columns else None
+    mask = pd.Series(False, index=db.index)
+    for term in terms:
+        pattern = _exclusion_regex(term)
+        hit = names.str.contains(pattern, case=False, regex=True)
+        if functions is not None and term.rstrip("s") in ("bleach", "chlorine"):
+            hit = hit | functions.str.contains(pattern, case=False, regex=True)
+        mask = mask | hit
+    return db.loc[~mask].copy(), names[mask].tolist()
+
+
+def _blend_excluded_hits(blend, terms):
+    """Names in the blend that match an excluded term (should be none after filtering)."""
+    hits = []
+    for name in blend or {}:
+        if any(re.search(_exclusion_regex(t), name, re.IGNORECASE) for t in terms):
+            hits.append(name)
+    return hits
 
 
 def _apply_brief_filters(db, input_text):
@@ -181,6 +272,9 @@ def _apply_constraint_result(result, violations):
     return result
 
 
+_MAX_SAFETY_RETRIES = 4
+
+
 class IntelliFormController:
     def run(self, input_text, vertical, batch_size, opt_mode, constraints, progress_cb=None):
         def emit(step, message, **extra):
@@ -202,15 +296,149 @@ class IntelliFormController:
 
         filtered_db = filter_db_by_vertical(db, resolved_vertical)
         filtered_db = _apply_brief_filters(filtered_db, input_text)
+        excluded_terms = extract_excluded_terms(input_text)
+        for extra in (constraints or {}).get("exclude_ingredients") or []:
+            extra = str(extra).strip().lower()
+            if extra and extra not in excluded_terms:
+                excluded_terms.append(extra)
+        filtered_db, excluded_ingredients = apply_exclusions(filtered_db, excluded_terms)
+        if excluded_terms:
+            emit("exclusions", "Excluding per brief: " + ", ".join(excluded_terms))
         max_cost, min_bio, min_perf = _merge_constraints(parsed, constraints, resolved_vertical)
 
         optimization_mode = str(opt_mode or "auto").lower()
-        pareto = None
-        bayesian = None
-        mobo = None
 
         emit("optimize", f"Running {optimization_mode} optimization ({len(filtered_db)} ingredient candidates)...")
 
+        result, pareto, bayesian, mobo = self._optimize(
+            filtered_db, optimization_mode, max_cost, min_bio, min_perf, resolved_vertical
+        )
+
+        # Safety gate: a blend with a CRITICAL interaction is never returned. Drop the
+        # oxidizer side of the conflict from the pool and re-optimize, a few times at most.
+        safety_removed = []
+        interaction_report = None
+        safety_error = None
+        for _ in range(_MAX_SAFETY_RETRIES + 1):
+            if not result.success or not result.blend:
+                break
+            try:
+                interaction_report = check_interactions(result.blend, resolved_vertical)
+            except Exception as exc:  # fail closed: an unchecked blend is not shown as safe
+                safety_error = f"Interaction safety check failed ({exc.__class__.__name__}); blend withheld."
+                break
+            critical = [f for f in interaction_report.flags if f.severity == "CRITICAL"]
+            if not critical:
+                break
+            to_drop = sorted({f.ingredient_a for f in critical})
+            safety_removed.extend(to_drop)
+            filtered_db = filtered_db.loc[~filtered_db["Ingredient"].isin(to_drop)].copy()
+            emit("safety_retry", "Unsafe combination found (" + "; ".join(
+                f"{f.ingredient_a} × {f.ingredient_b}" for f in critical
+            ) + ") — re-optimizing without " + ", ".join(to_drop))
+            result, pareto, bayesian, mobo = self._optimize(
+                filtered_db, optimization_mode, max_cost, min_bio, min_perf, resolved_vertical
+            )
+            interaction_report = None
+        else:
+            safety_error = "No blend free of critical ingredient interactions was found."
+
+        if result.success and interaction_report is not None and interaction_report.critical_count:
+            safety_error = safety_error or "No blend free of critical ingredient interactions was found."
+
+        excluded_hits = _blend_excluded_hits(result.blend, excluded_terms) if result.success else []
+        if excluded_hits:
+            safety_error = "Blend contained excluded ingredients: " + ", ".join(excluded_hits) + "."
+
+        if safety_error:
+            result = _failed_opt_result(safety_error, "SafetyBlocked", resolved_vertical)
+
+        violations = _constraint_violations(result, max_cost, min_bio, min_perf)
+        result = _apply_constraint_result(result, violations)
+
+        if result.success:
+            emit("optimize_done", f"Blend optimized — ${result.cost_per_kg:.2f}/kg · {result.bio_pct:.1f}% bio-based · perf {result.perf_score:.1f}/100")
+            emit("proof_stack", "Generating sustainability, regulatory, and stability proof stack...")
+            eco = compute_ecometrics(result.blend, filtered_db)
+            reg = get_blend_report(result.blend)
+            vreg = generate_vertical_regulatory_report(result.blend, filtered_db, resolved_vertical)
+            stability = predict_stability(result.blend, filtered_db)
+            carbon = calculate_carbon_credits(result.blend, filtered_db, batch_size)
+            cert = run_certification_oracle(result.blend, filtered_db, resolved_vertical, result.bio_pct)
+            # CHEM21 solvent greenness + interaction safety check (OpenMix-inspired)
+            try:
+                chem21 = _serialize(score_blend_solvents(result.blend))
+            except Exception:
+                chem21 = None
+            interactions = _serialize(interaction_report)
+            if interaction_report is not None and not interaction_report.safe and vreg is not None:
+                if str(getattr(vreg, "overall_status", "")).startswith("✅"):
+                    vreg.overall_status = "⚠️ Review Required"
+            try:
+                comptox = _serialize(comptox_screen_blend(result.blend, resolved_vertical))
+            except Exception:
+                comptox = None
+            emit("proof_stack_done", "Proof stack complete — eco, regulatory, stability, carbon, certifications, solvent safety, CompTox ready")
+        else:
+            eco = None
+            reg = None
+            vreg = None
+            stability = None
+            carbon = None
+            cert = None
+            chem21 = None
+            interactions = None
+            comptox = None
+            emit("optimize_done", f"Optimization did not converge — {result.error_msg or 'constraint infeasible'}")
+
+        emit("agents", "Running 4-agent expert commentary swarm...")
+        agents = run_agent_swarm(result, parsed)
+        for i, comment in enumerate(agents):
+            emit("agent_comment", comment, index=i)
+
+        if result.success:
+            memory.record("formulation_generated", result.blend, resolved_vertical)
+
+        final = {
+            "parsed": _serialize(parsed),
+            "result": _serialize(result),
+            "eco": _serialize(eco),
+            "reg": _serialize(reg),
+            "vreg": _serialize(vreg),
+            "stability": _serialize(stability),
+            "carbon": _serialize(carbon),
+            "cert": _serialize(cert),
+            "chem21": chem21,
+            "interactions": interactions,
+            "comptox": comptox,
+            "agents": agents,
+            "pareto": _serialize(pareto),
+            "bayesian": _serialize(bayesian),
+            "mobo": _serialize(mobo),
+            "meta": {
+                "requested_vertical": requested_vertical,
+                "inferred_vertical": inferred_vertical,
+                "resolved_vertical": resolved_vertical,
+                "optimization_mode_requested": optimization_mode,
+                "constraints_used": {
+                    "max_cost": max_cost,
+                    "min_bio": min_bio,
+                    "min_perf": min_perf,
+                },
+                "ingredient_pool_size": len(filtered_db),
+                "input_text": input_text,
+                "excluded_terms": excluded_terms,
+                "excluded_ingredients": excluded_ingredients,
+                "safety_removed": safety_removed,
+            },
+        }
+        emit("complete", "Formulation run complete", result=final)
+        return final
+
+    def _optimize(self, filtered_db, optimization_mode, max_cost, min_bio, min_perf, resolved_vertical):
+        pareto = None
+        bayesian = None
+        mobo = None
         if optimization_mode == "pareto":
             pareto = run_pareto_optimization(filtered_db, max_cost, min_bio, min_perf)
             if pareto.success and pareto.recommended:
@@ -280,84 +508,7 @@ class IntelliFormController:
                 max_concentration=1.0,
                 vertical=resolved_vertical,
             )
-
-        violations = _constraint_violations(result, max_cost, min_bio, min_perf)
-        result = _apply_constraint_result(result, violations)
-
-        if result.success:
-            emit("optimize_done", f"Blend optimized — ${result.cost_per_kg:.2f}/kg · {result.bio_pct:.1f}% bio-based · perf {result.perf_score:.1f}/100")
-            emit("proof_stack", "Generating sustainability, regulatory, and stability proof stack...")
-            eco = compute_ecometrics(result.blend, filtered_db)
-            reg = get_blend_report(result.blend)
-            vreg = generate_vertical_regulatory_report(result.blend, filtered_db, resolved_vertical)
-            stability = predict_stability(result.blend, filtered_db)
-            carbon = calculate_carbon_credits(result.blend, filtered_db, batch_size)
-            cert = run_certification_oracle(result.blend, filtered_db, resolved_vertical, result.bio_pct)
-            # CHEM21 solvent greenness + interaction safety check (OpenMix-inspired)
-            try:
-                chem21 = _serialize(score_blend_solvents(result.blend))
-            except Exception:
-                chem21 = None
-            try:
-                interactions = _serialize(check_interactions(result.blend, resolved_vertical))
-            except Exception:
-                interactions = None
-            try:
-                comptox = _serialize(comptox_screen_blend(result.blend, resolved_vertical))
-            except Exception:
-                comptox = None
-            emit("proof_stack_done", "Proof stack complete — eco, regulatory, stability, carbon, certifications, solvent safety, CompTox ready")
-        else:
-            eco = None
-            reg = None
-            vreg = None
-            stability = None
-            carbon = None
-            cert = None
-            chem21 = None
-            interactions = None
-            comptox = None
-            emit("optimize_done", f"Optimization did not converge — {result.error_msg or 'constraint infeasible'}")
-
-        emit("agents", "Running 4-agent expert commentary swarm...")
-        agents = run_agent_swarm(result, parsed)
-        for i, comment in enumerate(agents):
-            emit("agent_comment", comment, index=i)
-
-        if result.success:
-            memory.record("formulation_generated", result.blend, resolved_vertical)
-
-        final = {
-            "parsed": _serialize(parsed),
-            "result": _serialize(result),
-            "eco": _serialize(eco),
-            "reg": _serialize(reg),
-            "vreg": _serialize(vreg),
-            "stability": _serialize(stability),
-            "carbon": _serialize(carbon),
-            "cert": _serialize(cert),
-            "chem21": chem21,
-            "interactions": interactions,
-            "comptox": comptox,
-            "agents": agents,
-            "pareto": _serialize(pareto),
-            "bayesian": _serialize(bayesian),
-            "mobo": _serialize(mobo),
-            "meta": {
-                "requested_vertical": requested_vertical,
-                "inferred_vertical": inferred_vertical,
-                "resolved_vertical": resolved_vertical,
-                "optimization_mode_requested": optimization_mode,
-                "constraints_used": {
-                    "max_cost": max_cost,
-                    "min_bio": min_bio,
-                    "min_perf": min_perf,
-                },
-                "ingredient_pool_size": len(filtered_db),
-            },
-        }
-        emit("complete", "Formulation run complete", result=final)
-        return final
+        return result, pareto, bayesian, mobo
 
     def refine(self, current_result, instruction, vertical, batch_size, opt_mode):
         """Re-run formulation with constraints adjusted by a natural-language instruction."""
@@ -382,13 +533,15 @@ class IntelliFormController:
 
         # Rebuild the input text, incorporating the instruction as an addendum
         parsed = current_result.get("parsed", {})
-        original_input = parsed.get("reasoning", "") or instruction
+        # The original brief carries the user's exclusions ("no bleach"); keep it.
+        original_input = meta.get("input_text") or parsed.get("reasoning", "") or instruction
         enriched_input = f"{original_input}. Additional requirement: {instruction}"
 
         new_constraints = {
             "max_cost": max_cost,
             "min_bio": min_bio,
             "min_perf": min_perf,
+            "exclude_ingredients": meta.get("excluded_terms") or [],
         }
         return self.run(enriched_input, vertical, batch_size, opt_mode, new_constraints)
 

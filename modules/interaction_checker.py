@@ -66,6 +66,11 @@ class InteractionReport:
 # Patterns are case-insensitive substring matches against ingredient names.
 # OpenMix-inspired + personal care chemistry + industrial + food safety literature.
 
+# Shared pattern groups ("|" separates alternatives; see _matches).
+_CHLORINE_OXIDIZERS = "hypochlorite|chlorine dioxide|dichloroisocyanurate|trichloroisocyanuric"
+_ALCOHOLS = "ethanol|methanol|propanol|isopropyl alcohol|butanol|alcohol"
+_TERPENES = "limonene|terpene|pinene|pine oil|citrus solvent|orange oil"
+
 _INTERACTIONS: List[Interaction] = [
 
     # ── OXIDIZER / REDUCER CONFLICTS ─────────────────────────────────────────
@@ -88,19 +93,40 @@ _INTERACTIONS: List[Interaction] = [
         "BPO oxidises any antioxidant, neutralising efficacy and generating reactive species.",
         "Remove antioxidants from BPO-containing formulations or encapsulate separately.",
     ),
+    # Chlorine bleach rules apply in every vertical: the hazard does not depend on the market.
+    # The oxidizer is always pattern A, so the controller knows which side to drop.
     Interaction(
-        "sodium hypochlorite", "ammonia",
+        _CHLORINE_OXIDIZERS, "ammonia|ammonium|amine|urea",
         "CRITICAL",
         "Generates chloramine gas — toxic irritant and potential asphyxiant. Never mix.",
-        "Never combine in industrial cleaning. Use separately with full rinse between applications.",
-        vertical="industrial",
+        "Never combine. Use separately with full rinse between applications.",
     ),
     Interaction(
-        "sodium hypochlorite", "acid",
+        _CHLORINE_OXIDIZERS, "acid",
         "CRITICAL",
         "Bleach + acid releases chlorine gas (Cl₂) — toxic and corrosive. Acute inhalation hazard.",
         "Store separately. Never mix bleach with acidic cleaners. Full chemical segregation required.",
-        vertical="industrial",
+    ),
+    Interaction(
+        _CHLORINE_OXIDIZERS, _ALCOHOLS,
+        "CRITICAL",
+        "Hypochlorite oxidises and chlorinates alcohols (haloform reaction): heat release and "
+        "chloroform / chlorinated volatile byproducts. Toxic fumes; flammable solvent present.",
+        "Never co-formulate chlorine bleach with alcohols or alcohol solvents.",
+    ),
+    Interaction(
+        _CHLORINE_OXIDIZERS, _TERPENES,
+        "CRITICAL",
+        "Hypochlorite reacts with terpene solvents (d-limonene, pinene, pine oil): exothermic oxidation "
+        "and chlorinated organic byproducts. Toxic fumes with a flammable solvent.",
+        "Never co-formulate chlorine bleach with terpene or citrus solvents.",
+    ),
+    Interaction(
+        _CHLORINE_OXIDIZERS, "peroxide|percarbonate|peracetic|perborate",
+        "CRITICAL",
+        "Hypochlorite and peroxygen oxidisers decompose each other violently, releasing oxygen and heat; "
+        "sealed containers can rupture.",
+        "Never combine chlorine and oxygen bleaches in one product.",
     ),
     Interaction(
         "hydrogen peroxide", "iron",
@@ -289,18 +315,18 @@ _INTERACTIONS: List[Interaction] = [
         vertical="industrial",
     ),
     Interaction(
-        "oxidizing acid", "flammable solvent",
+        "nitric acid|chromic acid|perchloric acid", _ALCOHOLS + "|" + _TERPENES + "|soyate|acetate|lactate|glycol|ether|ester|oil",
         "CRITICAL",
         "Nitric/chromic acids with organic solvents — highly exothermic, fire and explosion risk.",
         "Strict physical separation. Never mix oxidising acids with organic solvents.",
-        vertical="industrial",
     ),
 ]
 
 
 def _matches(ingredient: str, pattern: str) -> bool:
-    """Case-insensitive substring match of pattern against ingredient name."""
-    return pattern.lower() in ingredient.lower()
+    """Case-insensitive substring match; "|" in the pattern separates alternatives."""
+    name = ingredient.lower()
+    return any(alt.strip() and alt.strip() in name for alt in pattern.lower().split("|"))
 
 
 def check_interactions(

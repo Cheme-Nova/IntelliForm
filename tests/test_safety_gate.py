@@ -1,0 +1,188 @@
+"""Regression tests for the Industrial bleach blend reported by a user.
+
+The public app returned D-Limonene + Corn Ethanol + Sodium Metasilicate + Sodium
+Hypochlorite with "Safety: No conflicts", even when the brief said "no bleach,
+no ethanol, no d-limonene".
+"""
+import os
+import sys
+
+import pandas as pd
+
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+
+from modules.interaction_checker import check_interactions
+from modules.optimizer import OptResult
+
+REPORTED_BLEND = {
+    "D-Limonene": 41.2,
+    "Corn Ethanol (industrial)": 38.7,
+    "Sodium Metasilicate": 10.1,
+    "Sodium Hypochlorite": 10.0,
+}
+
+
+def test_reported_blend_is_flagged_critical():
+    report = check_interactions(REPORTED_BLEND, "industrial")
+
+    assert not report.safe
+    pairs = {(f.ingredient_a, f.ingredient_b) for f in report.flags if f.severity == "CRITICAL"}
+    assert ("Sodium Hypochlorite", "Corn Ethanol (industrial)") in pairs
+    assert ("Sodium Hypochlorite", "D-Limonene") in pairs
+
+
+def test_bleach_rules_apply_in_every_vertical():
+    for vertical in ("industrial", "fabric_laundry", "personal_care", None):
+        report = check_interactions({"Sodium Hypochlorite": 5, "Citric Acid": 2}, vertical)
+        assert report.critical_count >= 1, vertical
+
+
+def test_nitric_acid_with_organic_solvent_is_critical():
+    report = check_interactions({"Nitric Acid (industrial)": 49, "Methyl Soyate": 47}, "industrial")
+    assert report.critical_count == 1
+
+
+def test_ordinary_degreaser_is_not_flagged():
+    report = check_interactions(
+        {"D-Limonene": 40, "Corn Ethanol (industrial)": 40, "Sodium Metasilicate": 20}, "industrial"
+    )
+    assert report.safe
+
+
+def test_extract_excluded_terms():
+    from api.controller import extract_excluded_terms
+
+    assert extract_excluded_terms("Degreaser. No bleach, no ethanol, and no d-limonene.") == [
+        "bleach", "ethanol", "d-limonene",
+    ]
+    assert extract_excluded_terms("phosphate-free, without ammonia or chlorine") == [
+        "ammonia", "chlorine", "phosphate",
+    ]
+    assert extract_excluded_terms("low odor, no residue, under $6/kg") == ["residue"]
+
+
+def test_apply_exclusions_uses_synonyms_and_word_boundaries():
+    from api.controller import apply_exclusions
+
+    db = pd.DataFrame({
+        "Ingredient": ["Sodium Hypochlorite", "Corn Ethanol (industrial)", "Monoethanolamine (MEA)",
+                       "D-Limonene", "Sodium Percarbonate", "Methyl Soyate"],
+        "Function": ["Industrial Disinfectant/Bleach", "Industrial Solvent", "Industrial pH Adjuster",
+                     "Industrial Solvent", "Oxidizing Agent/Bleach", "Industrial Bio-Solvent"],
+    })
+    kept, dropped = apply_exclusions(db, ["bleach", "ethanol", "d-limonene"])
+
+    assert set(kept["Ingredient"]) == {"Monoethanolamine (MEA)", "Methyl Soyate"}
+    assert "Sodium Hypochlorite" in dropped
+
+
+def _industrial_db():
+    rows = [
+        ("D-Limonene", 2.4, 100, 92, "Industrial Solvent"),
+        ("Corn Ethanol (industrial)", 1.0, 95, 76, "Industrial Solvent"),
+        ("Sodium Metasilicate", 0.9, 0, 88, "Industrial Cleaner/Builder"),
+        ("Sodium Hypochlorite", 0.8, 0, 88, "Industrial Disinfectant/Bleach"),
+        ("Methyl Soyate", 1.2, 100, 80, "Industrial Bio-Solvent"),
+    ]
+    return pd.DataFrame(
+        [{"Ingredient": n, "Cost_USD_kg": c, "Bio_based_pct": b, "Performance_Score": p,
+          "Function": f, "Vertical": "industrial", "REACH_Flag": "Green"} for n, c, b, p, f in rows]
+    )
+
+
+def _patch_controller(monkeypatch, controller_module, pools_seen):
+    def fake_run_optimization(db, max_cost, min_bio, min_perf, max_concentration=1.0, vertical="all"):
+        names = list(db["Ingredient"])
+        pools_seen.append(names)
+        # Mimic the real optimizer: the cheapest pool picks the bleach blend when bleach is available.
+        blend = {k: v for k, v in REPORTED_BLEND.items() if k in names}
+        if "Sodium Hypochlorite" not in names:
+            blend = {n: round(100 / len(names), 1) for n in names}
+        return OptResult(success=bool(blend), blend=blend, cost_per_kg=1.5, bio_pct=78.0,
+                         perf_score=85.0, status="Optimal", vertical=vertical)
+
+    monkeypatch.setenv("LLM_PROVIDER", "regex")
+    monkeypatch.setattr(controller_module, "load_db", _industrial_db)
+    monkeypatch.setattr(controller_module, "filter_db_by_vertical", lambda db, vertical: db)
+    monkeypatch.setattr(controller_module, "run_optimization", fake_run_optimization)
+    for name in ("compute_ecometrics", "get_blend_report", "generate_vertical_regulatory_report",
+                 "predict_stability", "calculate_carbon_credits", "run_certification_oracle",
+                 "score_blend_solvents", "comptox_screen_blend"):
+        monkeypatch.setattr(controller_module, name, lambda *a, **k: None)
+    monkeypatch.setattr(controller_module, "run_agent_swarm", lambda result, parsed: [])
+    monkeypatch.setattr(controller_module.memory, "record", lambda *a, **k: None)
+
+
+def test_controller_never_returns_a_critical_blend(monkeypatch):
+    import api.controller as controller_module
+
+    pools = []
+    _patch_controller(monkeypatch, controller_module, pools)
+    response = controller_module.controller.run(
+        "General-purpose hard-surface cleaner concentrate for industrial maintenance, low odor, under $6/kg.",
+        "industrial", 1000, "auto", {},
+    )
+
+    blend = response["result"]["blend"]
+    assert "Sodium Hypochlorite" not in blend
+    assert response["meta"]["safety_removed"] == ["Sodium Hypochlorite"]
+    assert response["interactions"]["critical_count"] == 0
+    assert len(pools) == 2
+
+
+def test_controller_honours_brief_exclusions(monkeypatch):
+    import api.controller as controller_module
+
+    pools = []
+    _patch_controller(monkeypatch, controller_module, pools)
+    response = controller_module.controller.run(
+        "Industrial degreaser concentrate. No bleach, no ethanol, no d-limonene. Under $6/kg.",
+        "industrial", 1000, "auto", {},
+    )
+
+    assert set(pools[0]) == {"Sodium Metasilicate", "Methyl Soyate"}
+    assert set(response["result"]["blend"]) <= {"Sodium Metasilicate", "Methyl Soyate"}
+    assert response["meta"]["excluded_terms"] == ["bleach", "ethanol", "d-limonene"]
+
+
+def test_controller_withholds_blend_when_safety_check_errors(monkeypatch):
+    import api.controller as controller_module
+
+    _patch_controller(monkeypatch, controller_module, [])
+    monkeypatch.setattr(controller_module, "check_interactions",
+                        lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    response = controller_module.controller.run(
+        "Hard-surface cleaner, under $6/kg.", "industrial", 1000, "auto", {},
+    )
+
+    assert response["result"]["success"] is False
+    assert response["result"]["status"] == "SafetyBlocked"
+    assert response["result"]["blend"] == {}
+
+
+def test_refine_keeps_original_exclusions(monkeypatch):
+    import api.controller as controller_module
+
+    pools = []
+    _patch_controller(monkeypatch, controller_module, pools)
+    first = controller_module.controller.run(
+        "Industrial degreaser. No bleach, no ethanol, no d-limonene.", "industrial", 1000, "auto", {},
+    )
+    controller_module.controller.refine(first, "make it cheaper", "industrial", 1000, "auto")
+
+    assert "Sodium Hypochlorite" not in pools[-1]
+    assert "Corn Ethanol (industrial)" not in pools[-1]
+
+
+def test_static_regulatory_agent_makes_no_manufacturing_claim():
+    from modules.agents import _swarm_fallback
+    from modules.llm_parser import ParseResult
+
+    result = OptResult(success=True, blend=REPORTED_BLEND, cost_per_kg=1.5, bio_pct=78,
+                       perf_score=85, status="Optimal", vertical="industrial")
+    parsed = ParseResult.__new__(ParseResult)
+    parsed.application_type = "industrial"
+    text = " ".join(_swarm_fallback(result, parsed))
+
+    assert "immediate" not in text.lower()
+    assert "not a safety or regulatory clearance" in text
