@@ -318,6 +318,26 @@ def sample_feasible_candidates_with_relaxation(
 
 # ── Acquisition functions ─────────────────────────────────────────────────────
 
+def screen_candidates(candidates: list, vertical: Optional[str] = None) -> Tuple[list, Optional[str]]:
+    """
+    Drop sampled candidates that have a CRITICAL ingredient interaction
+    (modules.interaction_checker), so the optimizer can never select, suggest
+    or record one. Returns (safe_candidates, error_msg); error_msg is set when
+    nothing safe remains or the check fails (fail closed).
+    """
+    if not candidates:
+        return candidates, None
+    from modules.interaction_checker import check_interactions
+    try:
+        safe = [c for c in candidates if check_interactions(c[0], vertical).critical_count == 0]
+    except Exception as exc:
+        return [], f"Interaction safety check failed ({exc.__class__.__name__}); no blend returned."
+    if not safe:
+        return [], ("Every feasible candidate had a critical ingredient interaction "
+                    "(e.g. bleach with alcohol or acid). Exclude one side and retry.")
+    return safe, None
+
+
 def _ei(mu: np.ndarray, sigma: np.ndarray, y_best: float,
         xi: float = 0.01) -> np.ndarray:
     sigma = np.maximum(sigma, 1e-8)
@@ -387,13 +407,14 @@ def run_bayesian_optimization(
     # ── Generate constraint-feasible candidates ───────────────────────────────
     candidates = sample_feasible_candidates_with_relaxation(
         db, idx, names, max_cost, min_bio, min_perf, max_conc, n_candidates)
+    candidates, safety_error = screen_candidates(candidates, vertical)
 
     if not candidates:
         return BayesianResult(
             success=False, blend={}, cost_per_kg=0, bio_pct=0, perf_score=0,
             expected_improvement=0, uncertainty=0,
             n_observations=state.n_iterations, acquisition_function=acquisition,
-            error_msg="No feasible candidates found. Loosen constraints.",
+            error_msg=safety_error or "No feasible candidates found. Loosen constraints.",
         ), state
 
     # ── Phase 1: Random exploration ───────────────────────────────────────────

@@ -273,3 +273,61 @@ def test_pareto_endpoint_expands_exclusion_synonyms(monkeypatch):
 
     assert resp.status_code == 200
     assert seen["names"] and not any("hypochlorite" in n.lower() for n in seen["names"])
+
+
+# ── Bayesian and MOBO gate: unsafe sampled candidates are dropped before selection ──
+
+def _candidates(*blends):
+    return [(b, 1.0, 50.0, 80.0) for b in blends]
+
+
+def _stub_sampler(monkeypatch, module, cands):
+    monkeypatch.setattr(module, "sample_feasible_candidates_with_relaxation", lambda *a, **k: list(cands))
+
+
+def test_screen_candidates():
+    from modules.bayesian_optimizer import screen_candidates
+
+    safe, err = screen_candidates(_candidates(REPORTED_BLEND, SAFE, NITRIC), "industrial")
+    assert [c[0] for c in safe] == [SAFE] and err is None
+
+    safe, err = screen_candidates(_candidates(REPORTED_BLEND), "industrial")
+    assert safe == [] and "critical" in err
+
+
+def test_bayesian_never_selects_an_unsafe_candidate(monkeypatch):
+    import modules.bayesian_optimizer as bo
+
+    # The unsafe blends score best on the objective, so they would win without the gate.
+    _stub_sampler(monkeypatch, bo, _candidates(REPORTED_BLEND, NITRIC, SAFE))
+    monkeypatch.setattr(bo, "_composite_objective", lambda b, db: 0.1 if b == SAFE else 0.9)
+    result, state = bo.run_bayesian_optimization(_industrial_db(), 6.0, 0.0, 0.0, vertical="industrial")
+
+    assert result.success and result.blend == SAFE
+    assert state.blend_history == [SAFE]
+
+
+def test_bayesian_fails_when_every_candidate_is_unsafe(monkeypatch):
+    import modules.bayesian_optimizer as bo
+
+    _stub_sampler(monkeypatch, bo, _candidates(REPORTED_BLEND, NITRIC))
+    result, state = bo.run_bayesian_optimization(_industrial_db(), 6.0, 0.0, 0.0, vertical="industrial")
+
+    assert not result.success and result.blend == {}
+    assert "critical" in result.error_msg
+    assert state.blend_history == []
+
+
+def test_mobo_never_selects_an_unsafe_candidate(monkeypatch):
+    import modules.mobo_optimizer as mo
+
+    monkeypatch.setattr(mo, "MOBO_OK", True)
+    monkeypatch.setattr(mo, "_reference_point", lambda *a: None)       # torch-only helpers
+    monkeypatch.setattr(mo, "_hypervolume", lambda *a: 0.0)
+    monkeypatch.setattr(mo, "_objective_vector", lambda b, db, c, bio, p: (50.0, [0.0, 0.0, 0.0, 0.0]))
+    monkeypatch.setattr(mo, "_blend_to_features", lambda b, db, cols: __import__("numpy").zeros(1))
+    _stub_sampler(monkeypatch, mo, _candidates(REPORTED_BLEND, NITRIC, SAFE))
+
+    for _ in range(5):  # random exploration picks any candidate, so try several draws
+        result, _state = mo.run_mobo_optimization(_industrial_db(), 6.0, 0.0, 0.0, vertical="industrial")
+        assert result.success and result.blend == SAFE
