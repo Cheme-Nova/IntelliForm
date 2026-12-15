@@ -52,6 +52,10 @@ class ParetoRequest(_LimitsRequest):
     # see GET /api/v1/product-templates. Not combinable with target_function.
     product_template: Optional[str] = None
     max_single_ingredient_pct: Optional[float] = None
+    # Without target_function or product_template, build the vertical's default
+    # complete product (water, surfactants, ... in range). Set False for raw blends,
+    # which are still safety-screened but are ingredient mixes, not products.
+    require_complete_product: bool = True
 
 class BayesianRequest(_LimitsRequest):
     vertical: str

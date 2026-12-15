@@ -37,6 +37,10 @@ class Interaction:
     mechanism: str              # short chemistry explanation
     recommendation: str         # what to do
     vertical: Optional[str] = None  # None = all verticals
+    # Only fire when ingredient A is at least this wt% of the blend (None = any amount).
+    # For hazards that depend on concentration, e.g. a sanitizer-level 0.2% peracetic
+    # acid is normal, 40% in a solvent is a fire hazard.
+    min_pct_a: Optional[float] = None
 
 
 @dataclass
@@ -70,6 +74,10 @@ class InteractionReport:
 _CHLORINE_OXIDIZERS = "hypochlorite|chlorine dioxide|dichloroisocyanurate|trichloroisocyanuric"
 _ALCOHOLS = "ethanol|methanol|propanol|isopropyl alcohol|butanol|alcohol"
 _TERPENES = "limonene|terpene|pinene|pine oil|citrus solvent|orange oil"
+_PERACIDS = "peracetic|peroxyacetic"
+_ORGANICS = (_ALCOHOLS + "|" + _TERPENES + "|soyate|methyl ester|fame|acetate|lactate|glycol|ether"
+             "|oil|glucoside|sulfonate|ethoxylate|amine|ester")
+_ALKALIS = "hydroxide|metasilicate|sesquisilicate|silicate|carbonate|phosphate"
 
 _INTERACTIONS: List[Interaction] = [
 
@@ -147,6 +155,49 @@ _INTERACTIONS: List[Interaction] = [
         "Peroxyacid + reductant is an exothermic redox reaction with risk of ignition.",
         "Physical separation required. Do not co-formulate or mix in tank.",
         vertical="agricultural",
+    ),
+
+    # Concentrated peroxygen oxidizers with organic material: exothermic oxidation,
+    # fire risk, and decomposition (gas, pressure) when the mix is also alkaline.
+    Interaction(
+        _PERACIDS, _ORGANICS,
+        "CRITICAL",
+        "Concentrated peracetic acid / hydrogen peroxide oxidises organic solvents, esters, oils and "
+        "surfactants exothermically — fire and runaway-decomposition risk.",
+        "Keep peroxygen oxidisers dilute (sanitiser levels) and away from concentrated organics.",
+        min_pct_a=5.0,
+    ),
+    Interaction(
+        _PERACIDS, _ALKALIS,
+        "CRITICAL",
+        "Alkaline builders catalyse rapid decomposition of concentrated peroxygens, releasing oxygen "
+        "and heat; closed containers can rupture.",
+        "Never combine concentrated peroxygens with caustic or silicate builders.",
+        min_pct_a=5.0,
+    ),
+    Interaction(
+        "hydrogen peroxide", _ORGANICS,
+        "CRITICAL",
+        "Concentrated peracetic acid / hydrogen peroxide oxidises organic solvents, esters, oils and "
+        "surfactants exothermically — fire and runaway-decomposition risk.",
+        "Keep peroxygen oxidisers dilute (sanitiser levels) and away from concentrated organics.",
+        min_pct_a=20.0,
+    ),
+    Interaction(
+        "hydrogen peroxide", _ALKALIS,
+        "CRITICAL",
+        "Alkaline builders catalyse rapid decomposition of concentrated peroxygens, releasing oxygen "
+        "and heat; closed containers can rupture.",
+        "Never combine concentrated peroxygens with caustic or silicate builders.",
+        min_pct_a=20.0,
+    ),
+    Interaction(
+        "potassium hydroxide|sodium hydroxide|caustic", "soyate|methyl ester|fame|acetate|lactate|ester|oil|triglycer",
+        "CRITICAL",
+        "Concentrated caustic saponifies esters and oils exothermically; the blend heats, thickens "
+        "into soap and the solvent function is lost.",
+        "Keep caustic at pH-adjust levels in ester/oil-containing blends, or pre-neutralise.",
+        min_pct_a=5.0,
     ),
 
     # ── pH / ACID-BASE CONFLICTS ──────────────────────────────────────────────
@@ -329,6 +380,13 @@ def _matches(ingredient: str, pattern: str) -> bool:
     return any(alt.strip() and alt.strip() in name for alt in pattern.lower().split("|"))
 
 
+def _pct(value) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def check_interactions(
     blend: dict,
     vertical: Optional[str] = None,
@@ -352,7 +410,11 @@ def check_interactions(
             continue
 
         # Check all ingredient pairs against this rule
-        matched_a: List[str] = [i for i in ingredients if _matches(i, rule.ingredient_a_pattern)]
+        matched_a: List[str] = [
+            i for i in ingredients
+            if _matches(i, rule.ingredient_a_pattern)
+            and (rule.min_pct_a is None or _pct(blend.get(i)) >= rule.min_pct_a)
+        ]
         matched_b: List[str] = [i for i in ingredients if _matches(i, rule.ingredient_b_pattern)]
 
         if matched_a and matched_b:

@@ -251,6 +251,10 @@ def optimize_pareto(req: ParetoRequest):
             req.constraints,
             vertical,
         )
+        product_template = req.product_template
+        if not product_template and not req.target_function and req.require_complete_product:
+            from modules.product_templates import DEFAULT_TEMPLATE_BY_VERTICAL
+            product_template = DEFAULT_TEMPLATE_BY_VERTICAL.get(vertical)
         result = run_pareto_optimization(
             filtered_db, max_cost, min_bio, min_perf,
             n_gen=int(os.getenv("INTELLIFORM_PARETO_N_GEN", "100")),
@@ -259,7 +263,7 @@ def optimize_pareto(req: ParetoRequest):
             target_function=req.target_function,
             exclude_ingredients=req.exclude_ingredients,
             exclude_ethoxylates=req.exclude_ethoxylates,
-            product_template=req.product_template,
+            product_template=product_template,
             max_single_ingredient_pct=req.max_single_ingredient_pct,
         )
         return _serialize(result)

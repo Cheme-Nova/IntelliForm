@@ -280,11 +280,15 @@ _MAX_SAFETY_RETRIES = 4
 # Verticals whose "auto" mode builds a complete product from a recipe template
 # (modules.product_templates) instead of the bare LP blend, which has no water,
 # surfactant or phase structure and produced non-products such as solvent + bleach.
+# "pareto" mode always builds the vertical's complete product: bare Pareto blends
+# are never complete products in any vertical.
 _TEMPLATE_AUTO_VERTICALS = {"industrial"}
 
 
 def _select_product_template(vertical, optimization_mode, input_text):
-    if optimization_mode != "auto" or vertical not in _TEMPLATE_AUTO_VERTICALS:
+    if optimization_mode == "auto" and vertical in _TEMPLATE_AUTO_VERTICALS:
+        pass
+    elif optimization_mode != "pareto":
         return None
     from modules.product_templates import DEFAULT_TEMPLATE_BY_VERTICAL, PRODUCT_TEMPLATES
 
