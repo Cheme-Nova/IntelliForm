@@ -475,7 +475,10 @@ _MORE_TEMPLATES: Dict[str, dict] = {
         "phases": [
             _phase("Filler", ["filler"], 40.0, 90.0, True, max_ingredients=2,
                    exclude=[r"\boil\b", r"triglycer", r"syrup", r"solution"]),
-            _phase("Active", ["active", "fortifier"], 1.0, 40.0, True, max_ingredients=1),
+            # Liquid oils (e.g. peppermint oil, tagged "Essential Oil/Active") can't be
+            # direct-compressed as the active either.
+            _phase("Active", ["active", "fortifier"], 1.0, 40.0, True, max_ingredients=1,
+                   exclude=[r"\boil\b", r"triglycer"]),
             _phase("Disintegrant", ["disintegrant"], 2.0, 8.0, True, max_ingredients=1),
             _phase("Binder", ["binder"], 0.0, 10.0, False, max_ingredients=1,
                    include=[r"povidone", r"\bpvp\b", r"hydroxypropyl", r"\bhpc\b", r"hypromellose", r"starch",

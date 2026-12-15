@@ -374,3 +374,65 @@ def test_industrial_auto_uses_the_degreaser_template(monkeypatch):
     assert seen["product_template"] == "hd_degreaser"
     assert response["result"]["blend"]["Water"] == 85.0
     assert response["meta"]["product_template"] == "hd_degreaser"
+
+
+# ── Concentrated oxidizers / caustics, and complete products from the Pareto API ──
+
+LIVE_PERACID = {"Peracetic Acid": 84.2, "Sodium Metasilicate": 8.4, "Methyl Soyate": 4.9,
+                "Potassium Carbonate (industrial)": 2.5}
+LIVE_CAUSTIC = {"Methyl Soyate (industrial)": 45.1, "Potassium Hydroxide": 23.8, "Soy Methyl Ester": 21.1,
+                "Sodium Metasilicate": 6.3, "Methyl Soyate": 2.7, "Pine Oil": 1.1}
+
+
+def test_concentrated_peracid_and_caustic_blends_are_critical():
+    assert check_interactions(LIVE_PERACID, "industrial").critical_count >= 2
+    assert check_interactions(LIVE_CAUSTIC, "industrial").critical_count >= 1
+    assert check_interactions({"Hydrogen Peroxide 35% (industrial)": 40, "Methyl Soyate": 60},
+                              "industrial").critical_count == 1
+
+
+def test_sanitizer_and_ph_adjust_levels_are_not_flagged():
+    degreaser = {"Water": 85.0, "Methyl Soyate": 10.0, "Alkyl Glucoside (industrial C8-C16)": 3.0,
+                 "Sodium Metasilicate": 1.0, "Peracetic Acid": 0.2, "Potassium Hydroxide": 0.8}
+    oxygen_cleaner = {"Water": 80.0, "Hydrogen Peroxide 35% (industrial)": 10.0,
+                      "Alkyl Glucoside (industrial C8-C16)": 5.0, "Sodium Carbonate": 5.0}
+    assert check_interactions(degreaser, "industrial").safe
+    assert check_interactions(oxygen_cleaner, "industrial").critical_count == 0
+
+
+def _capture_pareto_endpoint(monkeypatch):
+    import modules.pareto_optimizer as po
+
+    seen = {}
+
+    def fake_run(db, *args, **kwargs):
+        seen.update(kwargs)
+        return po.ParetoResult(success=False, frontier=[], recommended=None, n_solutions=0,
+                               backend="stub", error_msg="stub")
+
+    monkeypatch.setattr(po, "run_pareto_optimization", fake_run)
+    return seen
+
+
+def test_pareto_endpoint_builds_complete_product_by_default(monkeypatch):
+    from fastapi.testclient import TestClient
+    import api.main as main_module
+
+    seen = _capture_pareto_endpoint(monkeypatch)
+    client = TestClient(main_module.app)
+
+    client.post("/api/v1/optimize/pareto", json={"vertical": "industrial"})
+    assert seen["product_template"] == "hd_degreaser"
+
+    client.post("/api/v1/optimize/pareto", json={"vertical": "industrial", "target_function": "surfactant"})
+    assert seen["product_template"] is None
+
+    client.post("/api/v1/optimize/pareto", json={"vertical": "industrial", "require_complete_product": False})
+    assert seen["product_template"] is None
+
+
+def test_controller_pareto_mode_builds_complete_product():
+    from api.controller import _select_product_template as pick
+
+    assert pick("food", "pareto", "Plant milk emulsifier") == "plant_based_beverage"
+    assert pick("food", "auto", "Plant milk emulsifier") is None
