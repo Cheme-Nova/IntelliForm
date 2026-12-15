@@ -154,7 +154,7 @@ _REGULATORY_DB: Dict[str, RegulatoryProfile] = {
         echa_url="https://echa.europa.eu/substance-information/-/substanceinfo/100.002.364",
         epa_url="https://www.epa.gov/saferchoice/safer-ingredients",
         notes="Bio-fermented. EPA Design for Environment preferred solvent. "
-              "GRAS for flavors — suitable for food-safe cleaning formulations.",
+              "GRAS as a flavor ingredient only; this does not make a cleaning blend food-safe.",
         restrictions=[],
     ),
 

@@ -396,7 +396,7 @@ def generate_vertical_regulatory_report(
         overall = "✅ Clear" if not flags else ("❌ Blocked" if prohibited else "⚠️ Review Required")
 
     elif vertical == "industrial":
-        framework = "REACH · EPA Safer Choice · NSF/ANSI 61 · NSF A1 (food-safe)"
+        framework = "REACH · EPA Safer Choice · NSF/ANSI 61 · NSF A1 (registration required for food-plant use)"
         notes.append("SDS preparation required for all industrial formulations (GHS/CLP)")
         notes.append("EPA Safer Choice certification improves market access in institutional segment")
         notes.append("NSF A1 approval required for food-processing facility use")
@@ -413,6 +413,12 @@ def generate_vertical_regulatory_report(
                 svhc_found.append(ing)
                 prohibited.append(ing)
                 status = "❌"
+
+            if any(x in ing_l for x in ["hypochlorite", "chlorine dioxide", "isocyanur", "nitric acid",
+                                         "peracetic", "hydrogen peroxide", "hydroxide", "metasilicate"]):
+                flags.append(f"{ing}: Corrosive / oxidizing hazard — GHS classification, PPE, "
+                             "and incompatibility segregation required")
+                status = "⚠️"
 
             if any(x in ing_l for x in ["isothiazolinone", "glutaraldehyde", "quaternary ammonium"]):
                 warnings.append(f"{ing}: Biocide — EU BPR registration required for biocidal claims")

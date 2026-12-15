@@ -376,16 +376,16 @@ def _swarm_fallback(result: OptResult, parsed: ParseResult) -> List[str]:
     return [
         f"**💰 Cost Agent**: ${result.cost_per_kg:.2f}/kg — approximately {savings_pct}% under "
         f"typical Ecocert green surfactant market rate. Strong margin for {app_label} positioning.",
-        f"**🌿 Green Agent**: {result.bio_pct:.1f}% bio-based — fully circular & REACH Green. "
-        "Qualifies for EU Ecolabel and COSMOS certification pathways.",
+        f"**🌿 Green Agent**: {result.bio_pct:.1f}% bio-based. EU Ecolabel / COSMOS eligibility "
+        "must be confirmed per ingredient against the scheme criteria.",
         f"**⚗️ Performance Agent**: Score {result.perf_score:.1f}/100 — "
         + ("excellent for mild foaming and skin compatibility (COSMOS/Natrue benchmark)."
            if parsed.application_type in ("cosmetics", "personal_care")
            else "solid performance score for the stated application type."),
-        f"**📋 Regulatory Agent**: ✅ All ingredients REACH/EPA Green-listed. "
-        "Ready for immediate ChemRich NJ toll manufacturing. "
-        + ("⚠️ Note: constraints were relaxed — review before filing." if result.relaxed
-           else "No regulatory flags."),
+        "**📋 Regulatory Agent**: Computational first-pass screen only — not a safety or regulatory "
+        "clearance. Lab compatibility and stability testing, an SDS and qualified chemist review are "
+        "required before any batch is made. "
+        + ("⚠️ Note: constraints were relaxed — review before filing." if result.relaxed else ""),
     ]
 
 

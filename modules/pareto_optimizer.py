@@ -41,6 +41,9 @@ class ParetoSolution:
     # functional-system mode and for verticals with no product template.
     function_coverage: Optional[Dict[str, dict]] = None
     phase_breakdown: Optional[Dict[str, Dict[str, float]]] = None
+    # Ingredient interaction screen (modules.interaction_checker); set on every
+    # solution returned by run_pareto_optimization.
+    safety: Optional[dict] = None
 
 
 @dataclass
@@ -717,7 +720,107 @@ def _fill_eco_scores(result: "ParetoResult", db: pd.DataFrame) -> None:
 
 # ── Public interface ──────────────────────────────────────────────────────────
 
+_MAX_SAFETY_RETRIES = 3
+
+
+def _safety_summary(report) -> dict:
+    return {
+        "safe": report.safe,
+        "critical": report.critical_count,
+        "high": report.high_count,
+        "summary": report.summary,
+        "flags": [
+            {"ingredient_a": f.ingredient_a, "ingredient_b": f.ingredient_b,
+             "severity": f.severity, "mechanism": f.mechanism}
+            for f in report.flags if f.severity in ("CRITICAL", "HIGH")
+        ],
+    }
+
+
 def run_pareto_optimization(
+    db: pd.DataFrame,
+    max_cost: float,
+    min_bio: float,
+    min_perf: float,
+    n_gen: int = 100,
+    pop_size: int = 50,
+    vertical: Optional[str] = None,
+    target_function: Optional[str] = None,
+    exclude_ingredients: Optional[List[str]] = None,
+    exclude_ethoxylates: bool = False,
+    apply_clean_label: bool = True,
+    max_single_ingredient_pct: Optional[float] = None,
+    product_template: Optional[str] = None,
+) -> ParetoResult:
+    """
+    Run multi-objective Pareto optimization behind an interaction safety gate.
+
+    No solution with a CRITICAL ingredient interaction (e.g. bleach + alcohol,
+    nitric acid + organic solvent) is ever returned. When the frontier contains
+    one, the oxidizer side of each conflict is excluded from the pool and the
+    optimization re-runs (a few times at most); any solution still unsafe after
+    that is dropped. If the safety check itself fails, nothing is returned.
+    Every returned solution carries a `safety` summary. See _run_pareto_core
+    for the optimization itself and the meaning of each argument.
+    """
+    from modules.interaction_checker import check_interactions
+
+    safety_removed: List[str] = []
+    safety_notes: List[str] = []
+    result = None
+    for attempt in range(_MAX_SAFETY_RETRIES + 1):
+        result = _run_pareto_core(
+            db, max_cost, min_bio, min_perf, n_gen=n_gen, pop_size=pop_size, vertical=vertical,
+            target_function=target_function,
+            exclude_ingredients=list(exclude_ingredients or []) + safety_removed,
+            exclude_ethoxylates=exclude_ethoxylates, apply_clean_label=apply_clean_label,
+            max_single_ingredient_pct=max_single_ingredient_pct, product_template=product_template,
+        )
+        if not result.success:
+            break
+        try:
+            reports = [check_interactions(s.blend, vertical) for s in result.frontier]
+        except Exception as exc:  # fail closed
+            return ParetoResult(
+                success=False, frontier=[], recommended=None, n_solutions=0, backend=result.backend,
+                notes=result.notes + safety_notes, pool_size=result.pool_size,
+                product_template=result.product_template,
+                error_msg=f"Interaction safety check failed ({exc.__class__.__name__}); results withheld.",
+            )
+        critical = [f for r in reports for f in r.flags if f.severity == "CRITICAL"]
+        for sol, rep in zip(result.frontier, reports):
+            sol.safety = _safety_summary(rep)
+        if not critical:
+            break
+        to_drop = sorted({f.ingredient_a for f in critical} - set(safety_removed))
+        pairs = sorted({f"{f.ingredient_a} × {f.ingredient_b}" for f in critical})
+        if attempt == _MAX_SAFETY_RETRIES or not to_drop:
+            break
+        safety_notes.append("Safety: critical interaction(s) " + "; ".join(pairs)
+                            + " — re-optimized without " + ", ".join(to_drop))
+        safety_removed.extend(to_drop)
+
+    if result.success:
+        safe = [s for s in result.frontier if s.safety and s.safety["critical"] == 0]
+        dropped = len(result.frontier) - len(safe)
+        if dropped:
+            safety_notes.append(f"Safety: withheld {dropped} solution(s) with critical ingredient interactions")
+        if not safe:
+            return ParetoResult(
+                success=False, frontier=[], recommended=None, n_solutions=0, backend=result.backend,
+                notes=result.notes + safety_notes, pool_size=result.pool_size,
+                product_template=result.product_template,
+                error_msg="No Pareto solution free of critical ingredient interactions was found.",
+            )
+        result.frontier = safe
+        result.n_solutions = len(safe)
+        if result.recommended is None or result.recommended not in safe:
+            result.recommended = _topsis_select(safe)
+    result.notes = list(result.notes) + safety_notes
+    return result
+
+
+def _run_pareto_core(
     db: pd.DataFrame,
     max_cost: float,
     min_bio: float,

@@ -249,7 +249,7 @@ function InteractionPanel({ data }) {
         <div style={{ ...panel, padding: '0.85rem 1rem', flex: '0 0 auto', boxShadow: 'none', background: safe ? accentSoft : '#fff5f5', borderColor: safe ? '#b9d1ca' : '#efb5b5' }}>
           <div style={label}>Safety</div>
           <div style={{ color: safe ? accent : '#b45858', fontWeight: 780, marginTop: '0.3rem', fontSize: '0.95rem' }}>
-            {safe ? '✓ No conflicts' : '⚠ Flags detected'}
+            {safe ? '✓ No known conflicts' : '⚠ Flags detected'}
           </div>
         </div>
         {critical_count > 0 && <div style={{ ...panel, padding: '0.85rem 1rem', flex: '0 0 auto', boxShadow: 'none' }}><div style={label}>Critical</div><div style={{ color: '#b45858', fontWeight: 780, fontSize: '1.2rem', marginTop: '0.3rem' }}>{critical_count}</div></div>}

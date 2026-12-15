@@ -41,6 +41,7 @@ from modules.bayesian_optimizer import (
     _blend_to_features,
     _composite_objective,
     sample_feasible_candidates_with_relaxation,
+    screen_candidates,
 )
 from modules.ecometrics import compute_ecometrics
 
@@ -178,12 +179,13 @@ def run_mobo_optimization(
 
     candidates = sample_feasible_candidates_with_relaxation(
         db, idx, names, max_cost, min_bio, min_perf, max_conc, n_candidates)
+    candidates, safety_error = screen_candidates(candidates, vertical)
 
     if not candidates:
         return MOBOResult(
             success=False, blend={}, cost_per_kg=0, bio_pct=0, perf_score=0,
             eco_score=0, hypervolume=0, n_observations=state.n_iterations,
-            error_msg="No feasible candidates found. Loosen constraints.",
+            error_msg=safety_error or "No feasible candidates found. Loosen constraints.",
         ), state
 
     ref_point = _reference_point(max_cost, min_bio, min_perf)

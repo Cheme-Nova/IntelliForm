@@ -197,7 +197,7 @@ VERTICAL_CONSTRAINTS = {
         },
         "drain_safe": True,
         "voc_limit": 350.0,  # g/L
-        "regulatory_framework": "REACH / EPA Safer Choice / NSF A1 (food-safe cleaning)",
+        "regulatory_framework": "REACH / EPA Safer Choice / NSF A1 (registration required for food-plant use)",
     },
 
     "personal_care": {
