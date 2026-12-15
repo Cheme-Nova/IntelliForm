@@ -25,13 +25,13 @@ export const PUBLIC_VERTICAL_GUIDES = {
   industrial: {
     status: 'beta',
     label: 'Beta',
-    message: 'Industrial remains a beta public vertical. This starter is included because it fails honestly under the current public ingredient set, which is still better than bluffing a fake industrial blend.',
+    message: 'Industrial remains a beta public vertical. Auto mode builds complete products from recipe templates and blocks known hazardous combinations, but results are first-pass concepts, not manufacturing-ready formulas.',
     prompts: [
       {
         title: 'Low-Odor Hard-Surface Cleaner',
         vertical: 'industrial',
         text: 'General-purpose hard-surface cleaner concentrate for industrial maintenance, low odor, under $6/kg.',
-        note: 'Currently a parser-and-feasibility test prompt. Expect an honest infeasible result more often than a polished final blend.',
+        note: 'Builds a complete water-based degreaser from the heavy-duty template, screened for dangerous ingredient combinations. A computational first pass: lab testing and chemist review are required before any batch is made.',
       },
     ],
   },

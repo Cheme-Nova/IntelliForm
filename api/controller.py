@@ -199,6 +199,9 @@ def _apply_brief_filters(db, input_text):
     if "boron-free" in text:
         drop_matching(r"boron|borate")
 
+    if re.search(r"low[- ]odou?r|odou?rless|unscented|fragrance[- ]free", text):
+        drop_matching(r"limonene|terpene|pinene|pine oil|citrus|orange oil|fragrance|parfum|essential oil")
+
     if "low-voc" in text or "high flash point" in text or "high-flash-point" in text:
         drop_matching(r"ethanol|isopropanol|isopropyl|acetone|mek|mibk|ethyl acetate|butyl acetate")
 
@@ -274,6 +277,26 @@ def _apply_constraint_result(result, violations):
 
 _MAX_SAFETY_RETRIES = 4
 
+# Verticals whose "auto" mode builds a complete product from a recipe template
+# (modules.product_templates) instead of the bare LP blend, which has no water,
+# surfactant or phase structure and produced non-products such as solvent + bleach.
+_TEMPLATE_AUTO_VERTICALS = {"industrial"}
+
+
+def _select_product_template(vertical, optimization_mode, input_text):
+    if optimization_mode != "auto" or vertical not in _TEMPLATE_AUTO_VERTICALS:
+        return None
+    from modules.product_templates import DEFAULT_TEMPLATE_BY_VERTICAL, PRODUCT_TEMPLATES
+
+    text = str(input_text or "").lower()
+    if vertical == "industrial":
+        if re.search(r"non-?aqueous|anhydrous|solvent-based|solvent degreaser|water-free", text):
+            return "solvent_degreaser"
+        if re.search(r"ready[- ]to[- ]use|\brtu\b|spray bottle|trigger spray", text):
+            return "hard_surface_cleaner"
+    name = DEFAULT_TEMPLATE_BY_VERTICAL.get(vertical)
+    return name if name in PRODUCT_TEMPLATES else None
+
 
 class IntelliFormController:
     def run(self, input_text, vertical, batch_size, opt_mode, constraints, progress_cb=None):
@@ -307,11 +330,15 @@ class IntelliFormController:
         max_cost, min_bio, min_perf = _merge_constraints(parsed, constraints, resolved_vertical)
 
         optimization_mode = str(opt_mode or "auto").lower()
+        product_template = _select_product_template(resolved_vertical, optimization_mode, input_text)
+        if product_template:
+            emit("template", f"Building a complete {product_template.replace('_', ' ')} (water, surfactants, "
+                             "solvent, builder, chelator within standard ranges)")
 
         emit("optimize", f"Running {optimization_mode} optimization ({len(filtered_db)} ingredient candidates)...")
 
         result, pareto, bayesian, mobo = self._optimize(
-            filtered_db, optimization_mode, max_cost, min_bio, min_perf, resolved_vertical
+            filtered_db, optimization_mode, max_cost, min_bio, min_perf, resolved_vertical, product_template
         )
 
         # Safety gate: a blend with a CRITICAL interaction is never returned. Drop the
@@ -337,7 +364,7 @@ class IntelliFormController:
                 f"{f.ingredient_a} × {f.ingredient_b}" for f in critical
             ) + ") — re-optimizing without " + ", ".join(to_drop))
             result, pareto, bayesian, mobo = self._optimize(
-                filtered_db, optimization_mode, max_cost, min_bio, min_perf, resolved_vertical
+                filtered_db, optimization_mode, max_cost, min_bio, min_perf, resolved_vertical, product_template
             )
             interaction_report = None
         else:
@@ -426,6 +453,7 @@ class IntelliFormController:
                     "min_perf": min_perf,
                 },
                 "ingredient_pool_size": len(filtered_db),
+                "product_template": product_template,
                 "input_text": input_text,
                 "excluded_terms": excluded_terms,
                 "excluded_ingredients": excluded_ingredients,
@@ -435,11 +463,27 @@ class IntelliFormController:
         emit("complete", "Formulation run complete", result=final)
         return final
 
-    def _optimize(self, filtered_db, optimization_mode, max_cost, min_bio, min_perf, resolved_vertical):
+    def _optimize(self, filtered_db, optimization_mode, max_cost, min_bio, min_perf, resolved_vertical,
+                  product_template=None):
         pareto = None
         bayesian = None
         mobo = None
-        if optimization_mode == "pareto":
+        if product_template:
+            pareto = run_pareto_optimization(
+                filtered_db, max_cost, min_bio, min_perf,
+                vertical=resolved_vertical, product_template=product_template,
+            )
+            if pareto.success and pareto.recommended:
+                result = _opt_result_from_solution(pareto.recommended, "template:" + product_template,
+                                                   resolved_vertical)
+            else:
+                result = _failed_opt_result(
+                    (pareto.error_msg or "No complete formulation found.")
+                    + f" (complete {product_template.replace('_', ' ')} required)",
+                    "template:" + product_template,
+                    resolved_vertical,
+                )
+        elif optimization_mode == "pareto":
             pareto = run_pareto_optimization(filtered_db, max_cost, min_bio, min_perf)
             if pareto.success and pareto.recommended:
                 result = _opt_result_from_solution(pareto.recommended, pareto.backend, resolved_vertical)

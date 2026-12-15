@@ -120,7 +120,7 @@ def test_controller_never_returns_a_critical_blend(monkeypatch):
     _patch_controller(monkeypatch, controller_module, pools)
     response = controller_module.controller.run(
         "General-purpose hard-surface cleaner concentrate for industrial maintenance, low odor, under $6/kg.",
-        "industrial", 1000, "auto", {},
+        "industrial", 1000, "single", {},
     )
 
     blend = response["result"]["blend"]
@@ -137,7 +137,7 @@ def test_controller_honours_brief_exclusions(monkeypatch):
     _patch_controller(monkeypatch, controller_module, pools)
     response = controller_module.controller.run(
         "Industrial degreaser concentrate. No bleach, no ethanol, no d-limonene. Under $6/kg.",
-        "industrial", 1000, "auto", {},
+        "industrial", 1000, "single", {},
     )
 
     assert set(pools[0]) == {"Sodium Metasilicate", "Methyl Soyate"}
@@ -152,7 +152,7 @@ def test_controller_withholds_blend_when_safety_check_errors(monkeypatch):
     monkeypatch.setattr(controller_module, "check_interactions",
                         lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
     response = controller_module.controller.run(
-        "Hard-surface cleaner, under $6/kg.", "industrial", 1000, "auto", {},
+        "Hard-surface cleaner, under $6/kg.", "industrial", 1000, "single", {},
     )
 
     assert response["result"]["success"] is False
@@ -166,9 +166,9 @@ def test_refine_keeps_original_exclusions(monkeypatch):
     pools = []
     _patch_controller(monkeypatch, controller_module, pools)
     first = controller_module.controller.run(
-        "Industrial degreaser. No bleach, no ethanol, no d-limonene.", "industrial", 1000, "auto", {},
+        "Industrial degreaser. No bleach, no ethanol, no d-limonene.", "industrial", 1000, "single", {},
     )
-    controller_module.controller.refine(first, "make it cheaper", "industrial", 1000, "auto")
+    controller_module.controller.refine(first, "make it cheaper", "industrial", 1000, "single")
 
     assert "Sodium Hypochlorite" not in pools[-1]
     assert "Corn Ethanol (industrial)" not in pools[-1]
@@ -331,3 +331,46 @@ def test_mobo_never_selects_an_unsafe_candidate(monkeypatch):
     for _ in range(5):  # random exploration picks any candidate, so try several draws
         result, _state = mo.run_mobo_optimization(_industrial_db(), 6.0, 0.0, 0.0, vertical="industrial")
         assert result.success and result.blend == SAFE
+
+
+# ── Industrial "auto" builds a complete product from a template ──
+
+def test_select_product_template():
+    from api.controller import _select_product_template as pick
+
+    assert pick("industrial", "auto", "Hard-surface cleaner concentrate") == "hd_degreaser"
+    assert pick("industrial", "auto", "Ready-to-use trigger spray cleaner") == "hard_surface_cleaner"
+    assert pick("industrial", "auto", "Non-aqueous solvent degreaser") == "solvent_degreaser"
+    assert pick("industrial", "single", "Hard-surface cleaner") is None
+    assert pick("personal_care", "auto", "Body wash") is None
+
+
+def test_low_odor_brief_drops_terpene_solvents():
+    from api.controller import _apply_brief_filters
+
+    filtered = _apply_brief_filters(_industrial_db(), "Low-odor hard-surface cleaner")
+    assert "D-Limonene" not in set(filtered["Ingredient"])
+    assert "Methyl Soyate" in set(filtered["Ingredient"])
+
+
+def test_industrial_auto_uses_the_degreaser_template(monkeypatch):
+    import api.controller as controller_module
+    import modules.pareto_optimizer as po
+
+    _patch_controller(monkeypatch, controller_module, [])
+    seen = {}
+
+    def fake_pareto(db, max_cost, min_bio, min_perf, **kwargs):
+        seen.update(kwargs)
+        sol = po.ParetoSolution(blend={"Water": 85.0, "Methyl Soyate": 15.0}, cost_per_kg=0.4,
+                                bio_pct=15.0, perf_score=86.0, eco_score=None, solution_id=0)
+        return po.ParetoResult(success=True, frontier=[sol], recommended=sol, n_solutions=1, backend="stub")
+
+    monkeypatch.setattr(controller_module, "run_pareto_optimization", fake_pareto)
+    response = controller_module.controller.run(
+        "Degreaser concentrate, no bleach.", "industrial", 1000, "auto", {},
+    )
+
+    assert seen["product_template"] == "hd_degreaser"
+    assert response["result"]["blend"]["Water"] == 85.0
+    assert response["meta"]["product_template"] == "hd_degreaser"
