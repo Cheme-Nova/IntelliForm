@@ -186,3 +186,90 @@ def test_static_regulatory_agent_makes_no_manufacturing_claim():
 
     assert "immediate" not in text.lower()
     assert "not a safety or regulatory clearance" in text
+
+
+# ── Pareto optimizer gate (covers /optimize/pareto, the Lab and controller pareto mode) ──
+
+def _pareto_stub(monkeypatch, frontiers):
+    """Make _run_pareto_core return the given frontiers in turn, recording each call's exclusions."""
+    import modules.pareto_optimizer as po
+
+    calls = []
+
+    def fake_core(db, max_cost, min_bio, min_perf, **kwargs):
+        calls.append(kwargs.get("exclude_ingredients") or [])
+        blends = frontiers[min(len(calls), len(frontiers)) - 1]
+        sols = [po.ParetoSolution(blend=b, cost_per_kg=1.0, bio_pct=50.0, perf_score=50.0,
+                                  eco_score=None, solution_id=i) for i, b in enumerate(blends)]
+        return po.ParetoResult(success=bool(sols), frontier=sols, recommended=sols[0] if sols else None,
+                               n_solutions=len(sols), backend="stub")
+
+    monkeypatch.setattr(po, "_run_pareto_core", fake_core)
+    return po, calls
+
+
+NITRIC = {"Nitric Acid (industrial)": 49.2, "Methyl Soyate": 47.2, "Sodium Metasilicate": 3.6}
+SAFE = {"Methyl Soyate": 60.0, "Sodium Metasilicate": 40.0}
+
+
+def test_pareto_reoptimizes_without_the_oxidizer(monkeypatch):
+    po, calls = _pareto_stub(monkeypatch, [[NITRIC, SAFE], [SAFE]])
+    r = po.run_pareto_optimization(pd.DataFrame(), 6.0, 0.0, 0.0, vertical="industrial",
+                                   exclude_ingredients=["bleach"])
+
+    assert r.success
+    assert calls == [["bleach"], ["bleach", "Nitric Acid (industrial)"]]
+    assert all(s.safety["critical"] == 0 for s in r.frontier)
+    assert r.recommended.blend == SAFE
+    assert any(n.startswith("Safety: critical interaction") for n in r.notes)
+
+
+def test_pareto_withholds_solutions_still_unsafe_after_retries(monkeypatch):
+    po, _ = _pareto_stub(monkeypatch, [[NITRIC, SAFE]] * 10)
+    # The stub ignores exclusions, so the nitric blend survives every retry and must be dropped.
+    r = po.run_pareto_optimization(pd.DataFrame(), 6.0, 0.0, 0.0, vertical="industrial")
+
+    assert r.success
+    assert [s.blend for s in r.frontier] == [SAFE]
+    assert r.recommended.blend == SAFE
+    assert r.n_solutions == 1
+
+
+def test_pareto_fails_when_every_solution_is_unsafe(monkeypatch):
+    po, _ = _pareto_stub(monkeypatch, [[REPORTED_BLEND]] * 10)
+    r = po.run_pareto_optimization(pd.DataFrame(), 6.0, 0.0, 0.0, vertical="industrial")
+
+    assert not r.success
+    assert r.frontier == [] and r.recommended is None
+    assert "critical" in r.error_msg
+
+
+def test_pareto_fails_closed_when_check_errors(monkeypatch):
+    import modules.interaction_checker as ic
+
+    po, _ = _pareto_stub(monkeypatch, [[SAFE]])
+    monkeypatch.setattr(ic, "check_interactions", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    r = po.run_pareto_optimization(pd.DataFrame(), 6.0, 0.0, 0.0, vertical="industrial")
+
+    assert not r.success and r.frontier == []
+
+
+def test_pareto_endpoint_expands_exclusion_synonyms(monkeypatch):
+    from fastapi.testclient import TestClient
+    import api.main as main_module
+    import modules.pareto_optimizer as po
+
+    seen = {}
+
+    def fake_run(db, *args, **kwargs):
+        seen["names"] = set(db["Ingredient"])
+        return po.ParetoResult(success=False, frontier=[], recommended=None, n_solutions=0,
+                               backend="stub", error_msg="stub")
+
+    monkeypatch.setattr(po, "run_pareto_optimization", fake_run)
+    resp = TestClient(main_module.app).post("/api/v1/optimize/pareto", json={
+        "vertical": "industrial", "exclude_ingredients": ["bleach"],
+    })
+
+    assert resp.status_code == 200
+    assert seen["names"] and not any("hypochlorite" in n.lower() for n in seen["names"])

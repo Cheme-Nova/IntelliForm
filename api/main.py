@@ -38,7 +38,7 @@ from api.public_access import (
 )
 from api.auth import REQUIRE_SIGNIN, extract_bearer_token, is_auth_enabled, verify_supabase_user
 from modules.persistence import load_projects_for_user, load_recent_usage_count, record_usage, save_project
-from api.controller import _canonicalize_vertical, _merge_constraints, _serialize
+from api.controller import _canonicalize_vertical, _merge_constraints, _serialize, apply_exclusions
 from modules.verticals import filter_db_by_vertical
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "ingredients_db.csv")
@@ -244,6 +244,8 @@ def optimize_pareto(req: ParetoRequest):
         db = pd.read_csv(DB_PATH)
         vertical = _canonicalize_vertical(req.vertical)
         filtered_db = filter_db_by_vertical(db, vertical)
+        # Same exclusion matching as /formulate, so "bleach" also drops hypochlorite etc.
+        filtered_db, _ = apply_exclusions(filtered_db, req.exclude_ingredients or [])
         max_cost, min_bio, min_perf = _merge_constraints(
             type("Parsed", (), {"max_cost": 999.0, "min_bio": 0.0, "min_perf": 0.0})(),
             req.constraints,
