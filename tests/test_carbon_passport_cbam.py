@@ -42,3 +42,9 @@ def test_grade_uses_total_pcf_not_net():
 def test_production_site_passthrough():
     c = _pp(EMULSIFIER, production_site="ChemRich LLC, NJ", production_country="US")["cbam"]
     assert c["production_site"] == "ChemRich LLC, NJ" and c["production_country"] == "US"
+
+
+def test_passport_does_not_claim_iso_14067_conformance():
+    audit = _pp(EMULSIFIER)["audit"]
+    assert audit["iso_14067_compliant"] is False
+    assert "Not a verified ISO 14067 claim" in audit["iso_14067_note"]

@@ -2,7 +2,7 @@
 modules/carbon_passport.py
 Formulation Carbon Passport™ — IntelliForm v1.5
 
-Generates EU CBAM-compliant, ISO 14067-anchored carbon footprint
+Generates EU CBAM-formatted, ISO 14067-method carbon footprint
 documentation for specialty chemical formulation batches.
 
 Computation engine tier (best available at runtime):
@@ -192,6 +192,9 @@ class CarbonPassport:
     # Regulatory
     cbam_applicable:       bool
     cbam_declaration_data: Dict
+    # Always False: IntelliForm follows the ISO 14067 method but a PCF study
+    # only conforms after its own critical review, which no tool run provides.
+    # Kept for API compatibility; see iso_14067_note.
     iso_14067_compliant:   bool
     methodology:           str
 
@@ -528,7 +531,7 @@ def generate_carbon_passport(
                                 per-kg PROCESS_ENERGY constant.
 
     Returns:
-        CarbonPassport — ISO 14067-compliant PCF with full audit provenance.
+        CarbonPassport — PCF calculated per the ISO 14067 method, with audit provenance.
     """
     if supplier_regions is None:
         supplier_regions = {}
@@ -759,7 +762,7 @@ def generate_carbon_passport(
         carbon_intensity_grade=_carbon_intensity_grade(total_pcf),
         cbam_applicable=cbam_ok,
         cbam_declaration_data=cbam_data,
-        iso_14067_compliant=True,
+        iso_14067_compliant=False,
         methodology=methodology,
         computation_engine=computation_engine,
         lca_database=lca_database,
@@ -779,6 +782,10 @@ def _get_bw_version() -> str:
 
 
 # ── JSON serialiser ───────────────────────────────────────────────────────────
+
+ISO_14067_NOTE = ("Calculated following the ISO 14067:2018 method. Not a verified ISO 14067 "
+                  "claim: the study has not had a critical review or third-party verification.")
+
 
 def passport_to_json(passport: CarbonPassport) -> str:
     """Serialize passport to CBAM-ready JSON."""
@@ -822,6 +829,7 @@ def passport_to_json(passport: CarbonPassport) -> str:
             "blockchain_hash":    passport.blockchain_hash,
             "verifier":           passport.verifier,
             "iso_14067_compliant": passport.iso_14067_compliant,
+            "iso_14067_note":      ISO_14067_NOTE,
         },
     }
     return json.dumps(data, indent=2, default=str)
