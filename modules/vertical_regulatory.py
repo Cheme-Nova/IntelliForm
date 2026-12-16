@@ -169,7 +169,8 @@ def generate_vertical_regulatory_report(
 
         if not flags:
             passes.append("No ICH Class 1 solvents detected")
-        certifications = ["GMP Manufacturing Ready", "ICH Q8 Compliant Formulation Design"]
+        certifications = ["GMP manufacturing — site and batch-record qualification required",
+                          "ICH Q8 — design-space and stability studies required"]
         overall = "✅ Clear" if not flags else ("❌ Blocked" if prohibited else "⚠️ Review Required")
 
     elif vertical == "food":
@@ -222,17 +223,17 @@ def generate_vertical_regulatory_report(
         if allergens_found:
             flags.append(f"MANDATORY ALLERGEN LABELING: {', '.join(allergens_found)}")
         else:
-            passes.append("No major allergens detected — allergen-free claim supportable")
+            passes.append("No major allergens detected in the ingredient list — allergen-free claim needs supplier statements and cross-contact review")
 
         if not clean_label_issues:
-            passes.append("Clean label compliant")
-            certifications.append("Clean Label Claim Supportable")
+            passes.append("No non-clean-label ingredients detected")
+            certifications.append("Clean label — candidate; claim wording depends on market and retailer standard")
         else:
             warnings.append(f"Non-clean-label ingredients: {', '.join(clean_label_issues)}")
 
         if not eu_banned_found:
             passes.append("No EU-banned food additives detected")
-            certifications.append("EU Food Additive Compliant")
+            certifications.append("EU food additives — no banned additives detected; Regulation 1333/2008 conditions of use to be verified")
 
         certifications.append("GRAS Presumed — formal FDA GRAS notification recommended for novel uses")
         overall = "✅ Clear" if not flags else ("❌ Blocked" if prohibited else "⚠️ Review Required")
@@ -279,7 +280,7 @@ def generate_vertical_regulatory_report(
             })
 
         if omri_listed_found:
-            certifications.append(f"OMRI Organic Compliant — {len(omri_listed_found)} OMRI ingredients")
+            certifications.append(f"OMRI — {len(omri_listed_found)} ingredient(s) on the OMRI list; product listing requires OMRI review")
         if not eu_concern:
             passes.append("No EU-banned active substances detected")
 
@@ -329,11 +330,11 @@ def generate_vertical_regulatory_report(
 
         if not svhc_found:
             passes.append("No SVHC substances detected")
-            certifications.append("REACH Compliant — no restricted substances")
+            certifications.append("REACH — no SVHC detected; ECHA registration of each ingredient to be verified")
         if not high_voc_found:
-            passes.append("Low-VOC profile — likely EU Decopaint compliant")
-            certifications.append("Low-VOC / Zero-VOC Claim Supportable")
-            certifications.append("LEED v4 Low-Emitting Materials Credit")
+            passes.append("No high-VOC solvents detected")
+            certifications.append("Low-VOC — candidate; Decopaint VOC limit (g/L) to be confirmed by ISO 11890 testing")
+            certifications.append("LEED v4 Low-Emitting Materials — candidate; requires CDPH emissions testing")
         if binder_count > 0:
             passes.append(f"Film-forming system present ({binder_count} binder(s))")
 
@@ -385,13 +386,13 @@ def generate_vertical_regulatory_report(
             })
 
         if not phosphate_found:
-            passes.append("Phosphate-free — EU Detergent Regulation compliant")
-            certifications.append("EU Detergent Regulation 648/2004 Compliant")
+            passes.append("Phosphate-free")
+            certifications.append("EU Detergent Regulation 648/2004 — phosphate-free; surfactant biodegradability and labelling to be verified")
         if enzyme_count > 0:
             certifications.append(f"Enzymatic Cleaning — {enzyme_count} enzyme(s) for enhanced stain removal")
         if not restricted_found:
             passes.append("No restricted substances detected")
-            certifications.append("EPA Design for Environment (DfE) Eligible")
+            certifications.append("EPA Safer Choice (formerly DfE) — candidate; certification review required")
 
         overall = "✅ Clear" if not flags else ("❌ Blocked" if prohibited else "⚠️ Review Required")
 
@@ -437,8 +438,8 @@ def generate_vertical_regulatory_report(
 
         if not svhc_found:
             passes.append("No SVHC substances detected")
-            certifications.append("REACH Compliant")
-            certifications.append("EPA Safer Choice Eligible — certification application recommended")
+            certifications.append("REACH — no SVHC detected; ECHA registration of each ingredient to be verified")
+            certifications.append("EPA Safer Choice — candidate; certification review required")
 
         overall = "✅ Clear" if not flags else ("❌ Blocked" if prohibited else "⚠️ Review Required")
 
@@ -480,7 +481,7 @@ def generate_vertical_regulatory_report(
 
         if not restricted_found:
             passes.append("No EU Annex II prohibited substances detected")
-            certifications.append("EU Cosmetics Regulation 1223/2009 Compliant")
+            certifications.append("EU Cosmetics Regulation 1223/2009 — no Annex II substances detected; safety assessment (CPSR) and notification required")
 
         cosmos_eligible = all(
             any(x in ing.lower() for x in ["bio", "natural", "plant", "extract", "oil"])
