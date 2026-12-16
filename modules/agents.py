@@ -308,7 +308,7 @@ def _swarm_via_groq(result: OptResult, parsed: ParseResult) -> List[str]:
         return []
     try:
         from groq import Groq
-        from modules.groq_models import resolve_groq_model
+        from modules.groq_models import groq_chat, resolve_groq_model
         client = Groq(api_key=api_key)
         blend_summary = ", ".join(f"{k} ({v}%)" for k, v in result.blend.items())
         prompt = f"""You are a green chemistry expert reviewing a new surfactant formulation.
@@ -331,13 +331,13 @@ Agents:
 
 Keep each comment to 1-2 sentences. Be specific and cite numbers."""
 
-        response = client.chat.completions.create(
-            model=resolve_groq_model(client, "GROQ_SWARM_MODEL"),
-            messages=[{"role": "user", "content": prompt}],
-            temperature=0.3,
+        raw = groq_chat(
+            client,
+            resolve_groq_model(client, "GROQ_SWARM_MODEL"),
+            [{"role": "user", "content": prompt}],
             max_tokens=400,
-        )
-        raw = (response.choices[0].message.content or "").strip()
+            temperature=0.3,
+        ).strip()
         if raw.startswith("```"):
             raw = re.sub(r"```(?:json)?", "", raw).replace("```", "").strip()
         try:

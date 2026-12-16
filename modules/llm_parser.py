@@ -237,19 +237,20 @@ def _parse_with_groq(text: str) -> Optional[ParseResult]:
         from groq import Groq
 
         client = Groq(api_key=api_key)
-        from modules.groq_models import resolve_groq_model
+        from modules.groq_models import groq_chat, resolve_groq_model
 
         model = resolve_groq_model(client, log=_log_error)
-        response = client.chat.completions.create(
-            model=model,
-            messages=[
+        raw = groq_chat(
+            client,
+            model,
+            [
                 {"role": "system", "content": _SYSTEM_PROMPT},
                 {"role": "user", "content": _USER_PROMPT.format(text=text)},
             ],
-            temperature=0.1,
             max_tokens=300,
+            temperature=0.1,
+            log=_log_error,
         )
-        raw = response.choices[0].message.content or ""
         return _build_result(_parse_json_payload(raw), f"groq/{model}", text)
     except Exception as exc:
         _log_error(f"[llm_parser] Groq failed: {type(exc).__name__}: {exc}")

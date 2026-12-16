@@ -100,3 +100,53 @@ def groq_client_for_listing():
     except Exception:
         return None
     return Groq(api_key=api_key)
+
+
+# Reasoning models (gpt-oss, qwen3, deepseek-r1 ...) spend output tokens on
+# hidden reasoning before the answer. With a small max_tokens the visible reply
+# comes back empty or cut off, so these models get a larger budget, low
+# reasoning effort, and hidden reasoning text.
+_REASONING_MARKERS = ("gpt-oss", "qwen3", "qwq", "deepseek-r1", "-r1")
+_REASONING_MIN_TOKENS = 2048
+
+
+def is_reasoning_model(model: str) -> bool:
+    m = (model or "").lower()
+    return any(marker in m for marker in _REASONING_MARKERS)
+
+
+def groq_chat_kwargs(model: str, max_tokens: int, *, json_object: bool = False) -> dict:
+    """Extra keyword arguments for ``chat.completions.create`` on this model."""
+    kwargs: dict = {"max_tokens": max_tokens}
+    if is_reasoning_model(model):
+        kwargs["max_tokens"] = max(max_tokens, _REASONING_MIN_TOKENS)
+        if "gpt-oss" in model.lower():
+            kwargs["reasoning_effort"] = "low"
+            kwargs["include_reasoning"] = False
+        else:
+            kwargs["reasoning_format"] = "hidden"
+    if json_object:
+        kwargs["response_format"] = {"type": "json_object"}
+    return kwargs
+
+
+def groq_chat(client, model: str, messages: list, *, max_tokens: int, temperature: float,
+              json_object: bool = False, log: Callable[[str], None] = print) -> str:
+    """Run a chat completion and return the reply text.
+
+    If Groq rejects one of the model-specific options (400 on an unknown or
+    unsupported parameter), retry once with only ``max_tokens``.
+    """
+    extra = groq_chat_kwargs(model, max_tokens, json_object=json_object)
+    try:
+        response = client.chat.completions.create(
+            model=model, messages=messages, temperature=temperature, **extra)
+    except Exception as exc:
+        plain = {"max_tokens": extra["max_tokens"]}
+        if extra == plain:
+            raise
+        log(f"[groq_models] Retrying {model} without {sorted(set(extra) - set(plain))}: "
+            f"{type(exc).__name__}: {exc}")
+        response = client.chat.completions.create(
+            model=model, messages=messages, temperature=temperature, **plain)
+    return response.choices[0].message.content or ""
