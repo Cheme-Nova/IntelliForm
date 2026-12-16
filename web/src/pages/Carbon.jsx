@@ -163,7 +163,7 @@ export default function Carbon() {
       <div style={{ ...panel, padding: '1rem 1.1rem', boxShadow: 'none', background: c.accentSoft, borderColor: c.tealBorder }}>
         <div style={label}>ISO 14067 Carbon Passport</div>
         <div style={{ color: '#3d5060', fontSize: '0.84rem', lineHeight: 1.6, marginTop: '0.4rem', marginBottom: '0.85rem' }}>
-          Generate a machine-readable, EU CBAM-compliant carbon footprint declaration for this formulation. Download as JSON — ready for submission.
+          Generate a machine-readable product carbon footprint for this formulation, calculated following the ISO 14067 method, with CBAM-format fields. Download as JSON. Self-declared: have it verified before submitting it to a customer or regulator.
         </div>
         <button
           onClick={downloadPassport}

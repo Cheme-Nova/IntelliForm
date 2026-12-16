@@ -58,7 +58,7 @@ export default function SDS() {
     <div style={{ maxWidth: '860px' }}>
       <h1 style={{ color: '#0D9488', fontSize: '1.8rem', fontWeight: 800, marginBottom: '0.25rem' }}>📄 Safety Data Sheet</h1>
       <p style={{ color: '#64748b', marginBottom: '1.75rem', fontSize: '0.9rem' }}>
-        Generate a GHS EU CLP Annex II 16-section SDS for any formulation blend.
+        Generate a draft 16-section SDS in GHS / EU CLP Annex II format for any formulation blend. A qualified person must review it before use.
       </p>
 
       {/* Config */}
