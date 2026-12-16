@@ -1062,7 +1062,7 @@ with t_reg:
     st.subheader("📄 GHS Safety Data Sheet (16-Section)")
     _sds_result = st.session_state.get("last_result")
     if _sds_result is None or not getattr(_sds_result, "success", False):
-        st.info("Formulate a blend to generate a GHS-compliant SDS.", icon="📄")
+        st.info("Formulate a blend to generate a draft SDS in GHS/CLP format.", icon="📄")
     else:
         _sds_cols = st.columns([3, 1, 1])
         with _sds_cols[0]:
