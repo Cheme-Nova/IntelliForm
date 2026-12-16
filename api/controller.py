@@ -200,7 +200,8 @@ def _apply_brief_filters(db, input_text):
         drop_matching(r"boron|borate")
 
     if re.search(r"low[- ]odou?r|odou?rless|unscented|fragrance[- ]free", text):
-        drop_matching(r"limonene|terpene|pinene|pine oil|citrus|orange oil|fragrance|parfum|essential oil")
+        # Peracids have a sharp vinegar odor even at low levels.
+        drop_matching(r"limonene|terpene|pinene|pine oil|citrus|orange oil|fragrance|parfum|essential oil|peracetic|peroxyacetic")
 
     if "low-voc" in text or "high flash point" in text or "high-flash-point" in text:
         drop_matching(r"ethanol|isopropanol|isopropyl|acetone|mek|mibk|ethyl acetate|butyl acetate")

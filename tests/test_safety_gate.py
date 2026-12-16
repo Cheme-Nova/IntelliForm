@@ -353,6 +353,18 @@ def test_low_odor_brief_drops_terpene_solvents():
     assert "Methyl Soyate" in set(filtered["Ingredient"])
 
 
+def test_low_odor_brief_drops_peracetic_acid():
+    from api.controller import _apply_brief_filters
+
+    db = _industrial_db()
+    if "Peracetic Acid" not in set(db["Ingredient"]):
+        import pandas as pd
+        db = pd.concat([db, db.iloc[[0]].assign(Ingredient="Peracetic Acid")], ignore_index=True)
+    filtered = _apply_brief_filters(db, "Low-odor hard-surface cleaner")
+    assert "Peracetic Acid" not in set(filtered["Ingredient"])
+    assert "Peracetic Acid" in set(_apply_brief_filters(db, "Hard-surface cleaner")["Ingredient"])
+
+
 def test_industrial_auto_uses_the_degreaser_template(monkeypatch):
     import api.controller as controller_module
     import modules.pareto_optimizer as po
