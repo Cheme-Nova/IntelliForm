@@ -613,8 +613,9 @@ def _suggest_stability_fix(
                 current_pct=0.0, suggested_pct=3.0,
                 rationale=(
                     "Add Polysorbate 20 at 3% — non-ionic HLB 16.7 emulsifier that bridges "
-                    "the solvent/water interface. REACH registered, EPA Safer Choice listed, "
-                    "widely compatible with industrial and personal care verticals."
+                    "the solvent/water interface, widely used in industrial and personal care "
+                    "products. Check the supplier's REACH registration and EPA Safer Choice (SCIL) "
+                    "status for this grade."
                 ),
                 confidence=0.72,
                 predicted_impact={
@@ -653,7 +654,8 @@ def _suggest_stability_fix(
             cost_delta_per_kg=0.005,
             risk_level="Low",
             implementation_notes=(
-                "Add to aqueous phase. REACH registered, low ecotox concern at 0.1%. "
+                "Add to aqueous phase. EDTA is poorly biodegradable; check REACH registration and "
+                "local discharge limits, or use Sodium Gluconate or GLDA as a biodegradable chelator. "
                 "For food-contact surfaces, use food-grade EDTA or substitute Citric Acid 0.2%."
             ),
         ))
