@@ -212,7 +212,9 @@ Claims policy (strict):
 food-contact compliant, certified, approved, safe, or compliant with any regulation or scheme.
 - Never say the blend is ready for pilot, scale-up, production or manufacturing, or that no further \
 testing or review is needed.
-- Do not invent market prices, benchmarks or percentages. Only cite numbers given to you or returned by tools.
+- Do not invent market prices, price ranges, benchmarks or percentages, and do not compare the cost with "typical" \
+or market products: you have no market data. The only dollar figures you may cite are the blend's \
+cost and the user's budget.
 - Regulatory Agent: name what still has to be verified for this application (for example REACH \
 registration, TSCA inventory status, food-contact clearance if relevant, an SDS, compatibility and \
 stability testing)."""
@@ -225,7 +227,7 @@ Use the provided tools to query real data from IntelliForm's modules. Then respo
 
 ["Cost Agent comment", "Green Agent comment", "Performance Agent comment", "Regulatory Agent comment"]
 
-Cost Agent: cost/kg vs market benchmarks, margin analysis.
+Cost Agent: the raw-material cost/kg and its headroom against the user's budget, if one is given.
 Green Agent: bio-based %, sustainability credentials, certification outlook.
 Performance Agent: QSAR scores for the application, model tier used.
 Regulatory Agent: memory network red flags and what must still be verified before any batch.
@@ -262,6 +264,7 @@ def _swarm_via_claude(
             f"Formulation: {blend_summary}\n"
             f"Cost: ${result.cost_per_kg}/kg | Bio: {result.bio_pct}% | Perf: {result.perf_score}/100\n"
             f"Application: {parsed.application_type} | Vertical: {vertical}\n"
+            f"{_budget_line(parsed)}"
             f"Constraints relaxed: {result.relaxed}\n\n"
             "Gather data using your tools, then write the 4-agent JSON array."
         )
@@ -333,13 +336,13 @@ Cost: ${result.cost_per_kg}/kg
 Bio-based: {result.bio_pct}%
 Performance Score: {result.perf_score}/100
 Application: {parsed.application_type}
-Constraints were relaxed: {result.relaxed}
+{_budget_line(parsed)}Constraints were relaxed: {result.relaxed}
 
 Write exactly 4 short expert comments, one per agent below.
 Respond ONLY with a JSON array of 4 strings, no markdown.
 
 Agents:
-1. Cost Agent: comment on cost competitiveness vs. market
+1. Cost Agent: the raw-material cost/kg and its headroom against the budget, if one is given
 2. Green Agent: comment on bio-based content and sustainability credentials
 3. Performance Agent: comment on performance score for the stated application
 4. Regulatory Agent: what must still be verified before any batch is made
@@ -426,6 +429,38 @@ _HEDGE_RE = re.compile(
 _DISCLAIMER_MARK = "not a safety or regulatory clearance"
 
 
+def _budget_line(parsed: ParseResult) -> str:
+    max_cost = getattr(parsed, "max_cost", None)
+    return f"Budget: ${max_cost:g}/kg max\n" if max_cost else ""
+
+
+# Comparisons with "typical" or market products: IntelliForm has no market data.
+_BENCHMARK_WORD_RE = re.compile(
+    r"\b(?:typical(?:ly)?|market|industry|average|commodity|competitor|competing|conventional|"
+    r"benchmark|comparable|retail|incumbent|going\s+rate)", re.IGNORECASE)
+_DOLLAR_RE = re.compile(r"\$\s?(\d+(?:,\d{3})*(?:\.\d+)?)")
+_PERCENT_COMPARE_RE = re.compile(
+    r"\d+(?:\.\d+)?\s*%\s+(?:cheaper|lower|less|under|below|above|higher|more\s+expensive|"
+    r"savings?|premium|discount)", re.IGNORECASE)
+
+
+def _invents_price(text: str, known_dollars: List[float]) -> bool:
+    """True if the text quotes a price IntelliForm did not supply.
+
+    The only dollar figures the agents are given are the blend's cost and the
+    user's budget; anything else (market ranges, competitor prices) is made up.
+    """
+    for sentence in re.split(r"(?<=[.;!?])\s+", text or ""):
+        dollars = [float(m.replace(",", "")) for m in _DOLLAR_RE.findall(sentence)]
+        if any(all(abs(d - k) > 0.051 for k in known_dollars) for d in dollars):
+            return True
+        if dollars and _BENCHMARK_WORD_RE.search(sentence):
+            return True
+        if _PERCENT_COMPARE_RE.search(sentence):
+            return True
+    return False
+
+
 def _is_overclaim(text: str) -> bool:
     for sentence in re.split(r"(?<=[.;!?])\s+", text or ""):
         if _OVERCLAIM_RE.search(sentence) and not _HEDGE_RE.search(sentence):
@@ -434,14 +469,18 @@ def _is_overclaim(text: str) -> bool:
 
 
 def _enforce_claims_policy(comments: List[str], result: OptResult, parsed: ParseResult) -> List[str]:
-    """Swap any LLM comment that asserts compliance or readiness for the static one.
+    """Swap any LLM comment that asserts compliance or readiness, or quotes a
+    price IntelliForm did not supply, for the static one.
 
     The Regulatory comment always ends up carrying the screening disclaimer.
     """
     fallback = _swarm_fallback(result, parsed)
+    known_dollars = [result.cost_per_kg]
+    if getattr(parsed, "max_cost", None):
+        known_dollars.append(parsed.max_cost)
     checked = []
     for i, comment in enumerate(comments):
-        if _is_overclaim(comment):
+        if _is_overclaim(comment) or _invents_price(comment, known_dollars):
             print(f"[agents] Replaced overclaiming agent comment {i + 1}: {comment[:160]!r}")
             checked.append(fallback[i])
         else:

@@ -81,3 +81,58 @@ def test_both_llm_prompts_carry_the_claims_policy():
 def test_static_cost_agent_invents_no_market_benchmark():
     text = agents._swarm_fallback(_result(), _parsed())[0]
     assert "under typical" not in text and "%" not in text
+
+
+# Cost comments the live Groq swarm returned after the claims policy shipped.
+LIVE_PRICE_INVENTIONS = [
+    "At $0.47/kg the blend is well below typical industrial surfactant blends, which often range "
+    "from $0.5 to $2 /kg.",
+    "The raw-material cost of $0.47/kg sits under the $0.8‑$1.5 /kg seen for comparable degreasers.",
+]
+
+
+@pytest.mark.parametrize("text", LIVE_PRICE_INVENTIONS + [
+    "At $0.47/kg it is about 22% under typical Ecocert-certified formulations.",
+    "Competitor products sell for $3.20/kg.",
+    "That is 40% cheaper than a solvent degreaser.",
+    "This is close to the market price of $0.45/kg.",
+])
+def test_invented_prices_are_detected(text):
+    assert agents._invents_price(text, [0.47, 5.0])
+
+
+@pytest.mark.parametrize("text", [
+    "At $0.47/kg the raw-material cost leaves wide headroom under the $5/kg budget.",
+    "Raw materials come to about $0.5/kg; confirm with supplier quotes.",
+    "With 89.8% bio-based content, the blend leverages renewable methyl soyate.",
+    "Methyl soyate is a commodity solvent with steady supply.",
+])
+def test_given_prices_pass(text):
+    assert not agents._invents_price(text, [0.47, 5.0])
+
+
+def test_swarm_replaces_cost_comment_with_invented_range(monkeypatch):
+    parsed = _parsed()
+    parsed.max_cost = 5.0
+    llm = [
+        "**💰 Cost Agent**: " + LIVE_PRICE_INVENTIONS[0],
+        "**🌿 Green Agent**: 89.8% bio-based from methyl soyate and alkyl glucoside.",
+        "**⚗️ Performance Agent**: 87/100 suits a heavy-duty degreaser.",
+        "**📋 Regulatory Agent**: REACH status and an SDS must be confirmed.",
+    ]
+    monkeypatch.setattr(agents, "_swarm_via_groq", lambda result, parsed: list(llm))
+    out = agents.run_agent_swarm(_result(), parsed, vertical="industrial")
+
+    assert out[0] == agents._swarm_fallback(_result(), parsed)[0]
+    assert out[1:3] == llm[1:3]
+
+
+def test_prompts_ask_for_budget_headroom_not_market_comparison():
+    import inspect
+
+    assert "market benchmarks" not in agents._SYSTEM_PROMPT
+    assert "vs. market" not in inspect.getsource(agents._swarm_via_groq)
+    parsed = _parsed()
+    parsed.max_cost = 5.0
+    assert agents._budget_line(parsed) == "Budget: $5/kg max\n"
+    assert agents._budget_line(_parsed()) == ""
