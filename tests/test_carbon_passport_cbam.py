@@ -48,3 +48,9 @@ def test_passport_does_not_claim_iso_14067_conformance():
     audit = _pp(EMULSIFIER)["audit"]
     assert audit["iso_14067_compliant"] is False
     assert "Not a verified ISO 14067 claim" in audit["iso_14067_note"]
+
+
+def test_passport_has_no_unsourced_industry_comparison():
+    cf = _pp(EMULSIFIER)["carbon_footprint"]
+    assert cf["vs_industry_average"] is None
+    assert "no sourced average" in cf["vs_industry_average_note"]
