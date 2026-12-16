@@ -359,7 +359,8 @@ def build_process(
         minutes = min(max(30.0 * scale, 10.0), 120.0)
         steps.append(ModelStep(
             "Low-shear mixing", round(minutes, 1), t_proc if hot else AMBIENT_C + 5, True,
-            "Mix until homogeneous; hydrate thickener fully before adjusting viscosity",
+            "Mix until homogeneous; hydrate thickener fully before adjusting viscosity"
+            if any(i.role == "thickener" for i in props) else "Mix until homogeneous",
             round(stir_kwh(minutes), 3)))
 
     # ── Cooling ──────────────────────────────────────────────────────────────

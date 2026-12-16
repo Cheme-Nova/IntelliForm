@@ -812,10 +812,25 @@ def run_pareto_optimization(
                 product_template=result.product_template,
                 error_msg="No Pareto solution free of critical ingredient interactions was found.",
             )
-        result.frontier = safe
-        result.n_solutions = len(safe)
-        if result.recommended is None or result.recommended not in safe:
-            result.recommended = _topsis_select(safe)
+        # The search allows a little slack on the bio/perf minimums so it can
+        # find the frontier; don't return a blend that misses what was asked for.
+        within = [s for s in safe if s.cost_per_kg <= max_cost
+                  and s.bio_pct >= min_bio and s.perf_score >= min_perf]
+        missed = len(safe) - len(within)
+        if missed:
+            safety_notes.append(f"Limits: withheld {missed} solution(s) just outside the cost, "
+                                "bio-based or performance limits")
+        if not within:
+            return ParetoResult(
+                success=False, frontier=[], recommended=None, n_solutions=0, backend=result.backend,
+                notes=result.notes + safety_notes, pool_size=result.pool_size,
+                product_template=result.product_template,
+                error_msg="No Pareto solution met the cost, bio-based and performance limits.",
+            )
+        result.frontier = within
+        result.n_solutions = len(within)
+        if result.recommended is None or result.recommended not in within:
+            result.recommended = _topsis_select(within)
     result.notes = list(result.notes) + safety_notes
     return result
 
