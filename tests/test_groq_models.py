@@ -72,6 +72,7 @@ def test_parser_uses_resolved_model(monkeypatch):
     class FakeCompletions:
         def create(self, model, **kwargs):
             seen["model"] = model
+            seen["kwargs"] = kwargs
             msg = types.SimpleNamespace(content='{"max_cost": 5}')
             return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)])
 
@@ -85,4 +86,46 @@ def test_parser_uses_resolved_model(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "test-key")
     result = parser_module._parse_with_groq("cleaner under $5/kg")
     assert seen["model"] == "openai/gpt-oss-120b"
+    assert seen["kwargs"]["max_tokens"] >= 2048
     assert result is None or "gpt-oss-120b" in result.parser_backend
+
+
+def test_reasoning_models_get_budget_and_low_effort():
+    kw = gm.groq_chat_kwargs("openai/gpt-oss-120b", 300)
+    assert kw["max_tokens"] >= 2048
+    assert kw["reasoning_effort"] == "low" and kw["include_reasoning"] is False
+    assert gm.groq_chat_kwargs("qwen/qwen3-32b", 300)["reasoning_format"] == "hidden"
+    assert gm.groq_chat_kwargs("llama-3.1-8b-instant", 300) == {"max_tokens": 300}
+
+
+def test_groq_chat_retries_without_unsupported_params():
+    import types
+
+    calls = []
+
+    class Completions:
+        def create(self, **kwargs):
+            calls.append(kwargs)
+            if "reasoning_effort" in kwargs:
+                raise ValueError("400: unsupported parameter reasoning_effort")
+            msg = types.SimpleNamespace(content='{"ok": 1}')
+            return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)])
+
+    client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=Completions()))
+    out = gm.groq_chat(client, "openai/gpt-oss-120b", [{"role": "user", "content": "x"}],
+                       max_tokens=300, temperature=0.1, log=lambda m: None)
+    assert out == '{"ok": 1}'
+    assert len(calls) == 2
+    assert calls[1]["max_tokens"] >= 2048 and "reasoning_effort" not in calls[1]
+
+
+def test_groq_chat_does_not_retry_plain_models():
+    import types
+
+    class Completions:
+        def create(self, **kwargs):
+            raise ValueError("boom")
+
+    client = types.SimpleNamespace(chat=types.SimpleNamespace(completions=Completions()))
+    with pytest.raises(ValueError):
+        gm.groq_chat(client, "llama-3.1-8b-instant", [], max_tokens=10, temperature=0, log=lambda m: None)
