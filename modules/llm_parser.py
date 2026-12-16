@@ -237,7 +237,9 @@ def _parse_with_groq(text: str) -> Optional[ParseResult]:
         from groq import Groq
 
         client = Groq(api_key=api_key)
-        model = os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+        from modules.groq_models import resolve_groq_model
+
+        model = resolve_groq_model(client, log=_log_error)
         response = client.chat.completions.create(
             model=model,
             messages=[

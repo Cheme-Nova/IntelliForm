@@ -317,13 +317,13 @@ from modules.pharma            import (run_pharma_deep_dive, BCS_STRATEGIES,
 
 # ── LLM AVAILABILITY ──────────────────────────────────────────────────────────
 _available_llms = []
-if GROQ_API_KEY:      _available_llms.append("Groq (llama-3.1-8b) — Free")
+if GROQ_API_KEY:      _available_llms.append("Groq — Free")
 if ANTHROPIC_API_KEY: _available_llms.append("Anthropic (claude-sonnet) — Requires credits")
 if OPENAI_API_KEY:    _available_llms.append("OpenAI (gpt-4o-mini) — Requires credits")
 _available_llms.append("Regex fallback — No API needed")
 
 _llm_to_provider = {
-    "Groq (llama-3.1-8b) — Free": "groq",
+    "Groq — Free": "groq",
     "Anthropic (claude-sonnet) — Requires credits": "anthropic",
     "OpenAI (gpt-4o-mini) — Requires credits": "openai",
     "Regex fallback — No API needed": "regex",
