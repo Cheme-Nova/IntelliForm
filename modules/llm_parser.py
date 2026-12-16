@@ -251,7 +251,13 @@ def _parse_with_groq(text: str) -> Optional[ParseResult]:
             temperature=0.1,
             log=_log_error,
         )
-        return _build_result(_parse_json_payload(raw), f"groq/{model}", text)
+        try:
+            payload = _parse_json_payload(raw)
+        except Exception:
+            _log_error(f"[llm_parser] Groq reply from {model} had no usable JSON "
+                       f"({len(raw)} chars): {raw[:300]!r}")
+            raise
+        return _build_result(payload, f"groq/{model}", text)
     except Exception as exc:
         _log_error(f"[llm_parser] Groq failed: {type(exc).__name__}: {exc}")
         return None
