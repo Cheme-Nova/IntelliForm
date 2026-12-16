@@ -203,6 +203,20 @@ _TOOL_SCHEMAS = [
     },
 ]
 
+# Both LLM tiers get this. IntelliForm has no regulatory database and runs no
+# lab tests, so the agents must not assert compliance or readiness.
+_CLAIMS_POLICY = """\
+Claims policy (strict):
+- This is a computational first-pass screen. You have no regulatory database and no lab data.
+- Never state or imply that any ingredient or the blend is REACH-registered, EPA- or TSCA-listed, \
+food-contact compliant, certified, approved, safe, or compliant with any regulation or scheme.
+- Never say the blend is ready for pilot, scale-up, production or manufacturing, or that no further \
+testing or review is needed.
+- Do not invent market prices, benchmarks or percentages. Only cite numbers given to you or returned by tools.
+- Regulatory Agent: name what still has to be verified for this application (for example REACH \
+registration, TSCA inventory status, food-contact clearance if relevant, an SDS, compatibility and \
+stability testing)."""
+
 _SYSTEM_PROMPT = """\
 You are IntelliForm's expert advisory council — a senior green chemistry team at ChemeNova LLC.
 You review specialty chemical formulations and provide concise, data-driven expert commentary.
@@ -214,10 +228,11 @@ Use the provided tools to query real data from IntelliForm's modules. Then respo
 Cost Agent: cost/kg vs market benchmarks, margin analysis.
 Green Agent: bio-based %, sustainability credentials, certification outlook.
 Performance Agent: QSAR scores for the application, model tier used.
-Regulatory Agent: REACH/EPA status, memory network red flags, pilot readiness.
+Regulatory Agent: memory network red flags and what must still be verified before any batch.
 
-Be specific. Cite numbers. No markdown inside the JSON strings.\
-"""
+Be specific. Cite numbers. No markdown inside the JSON strings.
+
+""" + _CLAIMS_POLICY
 
 
 # ── Tier 1: Claude tool-using agent ──────────────────────────────────────────
@@ -327,9 +342,11 @@ Agents:
 1. Cost Agent: comment on cost competitiveness vs. market
 2. Green Agent: comment on bio-based content and sustainability credentials
 3. Performance Agent: comment on performance score for the stated application
-4. Regulatory Agent: comment on REACH/EPA status and pilot readiness
+4. Regulatory Agent: what must still be verified before any batch is made
 
-Keep each comment to 1-2 sentences. Be specific and cite numbers."""
+Keep each comment to 1-2 sentences. Be specific and cite numbers.
+
+""" + _CLAIMS_POLICY
 
         raw = groq_chat(
             client,
@@ -368,15 +385,12 @@ Keep each comment to 1-2 sentences. Be specific and cite numbers."""
         return []
 
 
-# ── Tier 3: static fallback (unchanged) ──────────────────────────────────────
+# ── Tier 3: static fallback ──────────────────────────────────────
 
 def _swarm_fallback(result: OptResult, parsed: ParseResult) -> List[str]:
-    savings_pct = round(
-        (result.cost_per_kg * 1.28 - result.cost_per_kg) / (result.cost_per_kg * 1.28) * 100)
-    app_label = parsed.application_type.replace("_", " ").title()
     return [
-        f"**💰 Cost Agent**: ${result.cost_per_kg:.2f}/kg — approximately {savings_pct}% under "
-        f"typical Ecocert green surfactant market rate. Strong margin for {app_label} positioning.",
+        f"**💰 Cost Agent**: ${result.cost_per_kg:.2f}/kg raw-material estimate from IntelliForm's "
+        "ingredient price table. Confirm with supplier quotes before pricing.",
         f"**🌿 Green Agent**: {result.bio_pct:.1f}% bio-based. EU Ecolabel / COSMOS eligibility "
         "must be confirmed per ingredient against the scheme criteria.",
         f"**⚗️ Performance Agent**: Score {result.perf_score:.1f}/100 — "
@@ -388,6 +402,54 @@ def _swarm_fallback(result: OptResult, parsed: ParseResult) -> List[str]:
         "required before any batch is made. "
         + ("⚠️ Note: constraints were relaxed — review before filing." if result.relaxed else ""),
     ]
+
+
+# ── Claims policy enforcement ────────────────────────────────────────────────
+
+_REG = r"(?:REACH|TSCA|EPA|FDA|NSF|COSMOS|Ecolabel|Safer Choice)"
+_OVERCLAIM_PATTERNS = [
+    rf"\b{_REG}[\s\u2011-]*(?:registered|listed|compliant|approved|certified)\b",
+    r"\bcompl(?:y|ies|iant|iance)\s+with\b",
+    r"\bfully\s+compliant\b",
+    r"\bready\s+for\s+(?:immediate\s+)?(?:pilot|scale|production|manufactur|commercial|market|launch)",
+    r"\bno\s+(?:further|additional|extra)\s+(?:testing|review|approval|validation|work)",
+    r"\bwithout\s+(?:any\s+)?(?:further|additional)\s+(?:testing|review|approval|validation)",
+    r"\bfood[\s\u2011-]*(?:contact\s+)?(?:safe|compliant|approved)\b",
+    r"\b(?:GRAS|FDA)[\s\u2011-]*(?:approved|cleared|compliant)\b",
+]
+_OVERCLAIM_RE = re.compile("|".join(f"(?:{p})" for p in _OVERCLAIM_PATTERNS), re.IGNORECASE)
+# A sentence that says the status still has to be established is not a claim.
+# "need" is deliberately absent: "no further testing is needed" is a claim.
+_HEDGE_RE = re.compile(
+    r"\b(?:confirm|verif|check|ensure|must|required?|should|pending|not\s+yet|to\s+be\s+"
+    r"(?:confirmed|verified|checked))", re.IGNORECASE)
+_DISCLAIMER_MARK = "not a safety or regulatory clearance"
+
+
+def _is_overclaim(text: str) -> bool:
+    for sentence in re.split(r"(?<=[.;!?])\s+", text or ""):
+        if _OVERCLAIM_RE.search(sentence) and not _HEDGE_RE.search(sentence):
+            return True
+    return False
+
+
+def _enforce_claims_policy(comments: List[str], result: OptResult, parsed: ParseResult) -> List[str]:
+    """Swap any LLM comment that asserts compliance or readiness for the static one.
+
+    The Regulatory comment always ends up carrying the screening disclaimer.
+    """
+    fallback = _swarm_fallback(result, parsed)
+    checked = []
+    for i, comment in enumerate(comments):
+        if _is_overclaim(comment):
+            print(f"[agents] Replaced overclaiming agent comment {i + 1}: {comment[:160]!r}")
+            checked.append(fallback[i])
+        else:
+            checked.append(comment)
+    if _DISCLAIMER_MARK not in checked[3]:
+        checked[3] = (checked[3].rstrip() + " Computational first-pass screen only — "
+                      "not a safety or regulatory clearance.")
+    return checked
 
 
 # ── Public API ────────────────────────────────────────────────────────────────
@@ -415,12 +477,12 @@ def run_agent_swarm(
     if db is not None and memory_net is not None:
         comments = _swarm_via_claude(result, parsed, db, memory_net, vertical)
         if len(comments) == 4:
-            return comments
+            return _enforce_claims_policy(comments, result, parsed)
 
     # Tier 2: Groq simple swarm
     comments = _swarm_via_groq(result, parsed)
     if len(comments) == 4:
-        return comments
+        return _enforce_claims_policy(comments, result, parsed)
 
     # Tier 3: static fallback
     return _swarm_fallback(result, parsed)
