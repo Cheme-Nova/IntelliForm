@@ -186,7 +186,9 @@ class CarbonPassport:
     top_emission_pct:         float
 
     # Benchmarks
-    vs_industry_average:    float
+    # None: IntelliForm has no sourced industry-average footprint for finished
+    # products, so it does not compare against one. Kept for API compatibility.
+    vs_industry_average:    Optional[float]
     carbon_intensity_grade: str
 
     # Regulatory
@@ -640,9 +642,6 @@ def generate_carbon_passport(
     batch_total_co2 = total_pcf * batch_kg
     batch_net_co2   = net_pcf   * batch_kg
 
-    industry_avg = 3.2
-    vs_avg       = total_pcf / industry_avg
-
     sorted_ings = sorted(ingredient_emissions, key=lambda x: -x.scope3_upstream)
     top_ing     = sorted_ings[0].ingredient if sorted_ings else "—"
     top_pct     = (sorted_ings[0].scope3_upstream / total_scope3 * 100
@@ -756,7 +755,7 @@ def generate_carbon_passport(
         ingredient_emissions=ingredient_emissions,
         top_emission_ingredient=top_ing,
         top_emission_pct=round(top_pct, 1),
-        vs_industry_average=round(vs_avg, 2),
+        vs_industry_average=None,
         # Grade the reportable footprint. ISO 14067:2018 does not allow avoided
         # emissions to be deducted from a PCF, so they must not improve the grade.
         carbon_intensity_grade=_carbon_intensity_grade(total_pcf),
@@ -787,6 +786,10 @@ ISO_14067_NOTE = ("Calculated following the ISO 14067:2018 method. Not a verifie
                   "claim: the study has not had a critical review or third-party verification.")
 
 
+INDUSTRY_AVERAGE_NOTE = ("No industry-average comparison: IntelliForm has no sourced average "
+                         "footprint for comparable finished products.")
+
+
 def passport_to_json(passport: CarbonPassport) -> str:
     """Serialize passport to CBAM-ready JSON."""
     data = {
@@ -812,6 +815,7 @@ def passport_to_json(passport: CarbonPassport) -> str:
                              "and the basis of the grade."),
             "carbon_intensity_grade":           passport.carbon_intensity_grade,
             "vs_industry_average":              passport.vs_industry_average,
+            "vs_industry_average_note":         INDUSTRY_AVERAGE_NOTE,
         },
         "batch": {
             "batch_kg":      passport.batch_kg,

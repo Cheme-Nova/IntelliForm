@@ -131,7 +131,6 @@ def _tool_get_carbon_footprint(input_data: dict, context: dict) -> dict:
             "total_pcf_kg_co2eq_per_kg": round(passport.total_pcf, 3),
             "net_pcf":                    round(passport.net_pcf, 3),
             "grade":                      passport.carbon_intensity_grade,
-            "vs_industry_avg":            round(passport.vs_industry_average, 2),
             "lca_engine":                 getattr(passport, "computation_engine", "built-in"),
         }
     except Exception as e:
@@ -197,7 +196,7 @@ _TOOL_SCHEMAS = [
         "description": (
             "Get the ISO 14067 product carbon footprint (kgCO₂eq/kg) for the current blend. "
             "Uses Brightway2 (ISO 14040 matrix LCA) if available, else built-in emission factors. "
-            "Returns PCF, grade (A+–D), and performance vs industry average."
+            "Returns PCF and grade (A+–D)."
         ),
         "input_schema": {"type": "object", "properties": {}},
     },
