@@ -26,7 +26,7 @@ Environment variables for Graphiti:
   NEO4J_URI          e.g. bolt://localhost:7687 or neo4j+s://xxx.databases.neo4j.io
   NEO4J_USER         neo4j
   NEO4J_PASSWORD     your-password
-  GROQ_API_KEY       used for Graphiti's entity extraction LLM (Llama 3.3)
+  GROQ_API_KEY       used for Graphiti's entity extraction LLM (model from GROQ_MODEL)
   OPENAI_API_KEY     alternative if GROQ_API_KEY not set
 
 References:
@@ -193,9 +193,10 @@ async def _build_graphiti_client():
             try:
                 from graphiti_core.llm_client.openai_client import OpenAIClient
                 from graphiti_core.llm_client.config import LLMConfig
+                from modules.groq_models import groq_client_for_listing, resolve_groq_model
                 llm_client = OpenAIClient(LLMConfig(
                     api_key=groq_key,
-                    model="llama-3.3-70b-versatile",
+                    model=resolve_groq_model(groq_client_for_listing()),
                     base_url="https://api.groq.com/openai/v1",
                 ))
             except Exception:
