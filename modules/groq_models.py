@@ -23,8 +23,11 @@ DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
 # Ids that are not general chat-completion models.
 _NON_CHAT = ("whisper", "guard", "tts", "playai", "compound", "embed", "vision-preview")
 
-# Earlier entries win. Each is a substring of a model id.
-_PREFERENCE = ("llama-3.3-70b", "70b-versatile", "llama-4", "gpt-oss-120b", "llama", "gpt-oss", "qwen", "mixtral", "gemma")
+# Earlier entries win. Each is a substring of a model id. Non-reasoning models
+# come first: the prompts were written for them, and reasoning models are
+# slower and can return an empty or non-JSON reply.
+_PREFERENCE = ("llama-3.3-70b", "70b-versatile", "llama-4", "llama", "mixtral", "gemma",
+               "gpt-oss-120b", "gpt-oss", "qwen")
 
 _cache: dict[str, str] = {}
 
@@ -149,4 +152,35 @@ def groq_chat(client, model: str, messages: list, *, max_tokens: int, temperatur
             f"{type(exc).__name__}: {exc}")
         response = client.chat.completions.create(
             model=model, messages=messages, temperature=temperature, **plain)
-    return response.choices[0].message.content or ""
+
+    content = _reply_text(response)
+    if not content.strip() and is_reasoning_model(model):
+        log(f"[groq_models] {model} returned an empty reply ({_reply_diagnostics(response)}); "
+            f"retrying with max_tokens={_REASONING_RETRY_TOKENS}")
+        response = client.chat.completions.create(
+            model=model, messages=messages, temperature=temperature,
+            max_tokens=_REASONING_RETRY_TOKENS)
+        content = _reply_text(response)
+        if not content.strip():
+            log(f"[groq_models] {model} returned an empty reply again ({_reply_diagnostics(response)})")
+    return content
+
+
+_REASONING_RETRY_TOKENS = 4096
+
+
+def _reply_text(response) -> str:
+    try:
+        return response.choices[0].message.content or ""
+    except Exception:
+        return ""
+
+
+def _reply_diagnostics(response) -> str:
+    """finish_reason and reasoning length, for logs. Never includes the prompt."""
+    try:
+        choice = response.choices[0]
+        reasoning = getattr(choice.message, "reasoning", None) or ""
+        return f"finish_reason={getattr(choice, 'finish_reason', None)}, reasoning_chars={len(reasoning)}"
+    except Exception:
+        return "no choices"
