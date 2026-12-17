@@ -1063,7 +1063,7 @@ Peracetic Acid 15% (industrial),CC(=O)OO,2.8,80,89,1200,Amber,Industrial Disinfe
 Sodium Dichloroisocyanurate (NaDCC),ClN1C(=O)NC(=O)N(Cl)C1=O,5.5,0,88,480,Amber,Industrial Sanitizer,72,2.5,5,0,industrial,Industrial Sanitizer,,,False
 Chlorine Dioxide (industrial),ClO,4.5,0,90,320,Amber,Industrial Disinfectant/Bleach,99,0.5,5,0,industrial,Industrial Disinfectant/Bleach,,,False
 Iodine (PVP-I industrial),[OH-].[I-],8.5,0,86,280,Amber,Industrial Biocide/Sanitizer,90,1.5,5,0,industrial,Industrial Biocide/Sanitizer,,,False
-Benzethonium Chloride,CCCCCCCCCC(C)(C)CC(C)(C)c1ccc(OCCO)cc1,9.5,60,85,220,Amber,Industrial Biocide/Surfactant,68,3.2,4,58,industrial,Industrial Biocide/Surfactant,,,False
+Benzethonium Chloride,C[N+](C)(CCOCCOc1ccc(cc1)C(C)(C)CC(C)(C)C)Cc1ccccc1.[Cl-],9.5,60,85,220,Amber,Industrial Biocide/Surfactant,68,3.2,4,58,industrial,Industrial Biocide/Surfactant,,,False
 Didecyl Dimethyl Ammonium Chloride,CCCCCCCCCC[N+](C)(C)CCCCCCCCCC,8.5,0,86,280,Amber,Industrial Biocide,70,3.0,4,0,industrial,Industrial Biocide,,,False
 Alkyl Dimethyl Benzyl Ammonium Cl,CCCCCCCCCCCCCC[N+](C)(C)Cc1ccccc1,7.5,60,84,320,Amber,Industrial Quat Biocide,70,3.1,5,58,industrial,Industrial Quat Biocide,,,False
 DBNPA (industrial biocide),BrCC(Br)C#N,12.5,0,85,180,Amber,Industrial Biocide (non-oxidizing),65,3.8,4,0,industrial,Industrial Biocide (non-oxidizing),,,False
