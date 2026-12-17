@@ -304,3 +304,16 @@ def test_preservatives_weak_at_target_ph_are_excluded(cream):
     for sol in cream.frontier:
         assert not {"Sodium Benzoate", "Levulinic Acid (bio)"} & set(sol.blend), sol.blend
     assert any("not effective at target pH" in n for n in cream.notes)
+
+
+def test_no_template_uses_iodine_as_a_preservative():
+    """PVP-iodine tints products and stains surfaces and fabric; no biocide phase may pick it."""
+    import re
+    from modules.product_templates import PRODUCT_TEMPLATES
+
+    for name, tpl in PRODUCT_TEMPLATES.items():
+        for phase in tpl["phases"]:
+            if "biocide" not in phase["functions_allowed"]:
+                continue
+            pats = phase.get("exclude_name_patterns") or []
+            assert any(re.search(p, "Iodine (PVP-I industrial)", re.I) for p in pats), (name, phase["name"])

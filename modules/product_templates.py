@@ -292,6 +292,9 @@ _WATERBORNE_BINDER = [r"emulsion", r"latex", r"acrylic", r"vinyl", r"\bvae\b", r
                       r"waterborne", r"polyurethane"]
 _EC_ACTIVE = [r"\boil\b", r"pyreth", r"azadirachtin", r"extract", r"eugenol", r"thymol", r"carvacrol",
               r"citronell", r"geraniol", r"limonene", r"capsaicin", r"garlic", r"cinnamald"]
+# Iodine sanitizers (PVP-I) tint the product and stain surfaces and fabric, so they
+# are never a sensible in-can preservative for cleaners, laundry or coatings.
+_NO_IODINE = [r"iodine"]
 _AG_SALTS = [r"sulfate", r"nitrate", r"rosin"]
 _NOT_ORAL = [r"thiomersal", r"benzalkonium", r"acetone", r"dichloromethane", r"hexane", r"methanol",
              r"isopropyl", r"ethyl acetate", r"myristicin"]
@@ -310,7 +313,7 @@ _MORE_TEMPLATES: Dict[str, dict] = {
             _phase("Corrosion inhibitor", ["corrosion_inhibitor"], 0.0, 1.0, False, max_ingredients=1),
             _phase("pH adjuster", ["ph_adjuster"], 0.0, 3.0, False, max_ingredients=1),
             _phase("Defoamer", ["defoamer"], 0.0, 0.3, False, max_ingredients=1),
-            _phase("Preservative", ["biocide", "preservative"], 0.0, 0.2, False, max_ingredients=1),
+            _phase("Preservative", ["biocide", "preservative"], 0.0, 0.2, False, max_ingredients=1, exclude=_NO_IODINE),
         ],
     },
     "hard_surface_cleaner": {
@@ -323,7 +326,7 @@ _MORE_TEMPLATES: Dict[str, dict] = {
             _phase("Chelator", ["chelator"], 0.1, 1.0, True, max_ingredients=1),
             _phase("Builder", ["builder"], 0.0, 2.0, False, max_ingredients=1),
             _phase("pH adjuster", ["ph_adjuster"], 0.0, 1.0, False, max_ingredients=1),
-            _phase("Preservative", ["biocide", "preservative"], 0.02, 0.3, True, max_ingredients=1),
+            _phase("Preservative", ["biocide", "preservative"], 0.02, 0.3, True, max_ingredients=1, exclude=_NO_IODINE),
         ],
     },
     "solvent_degreaser": {
@@ -351,7 +354,7 @@ _MORE_TEMPLATES: Dict[str, dict] = {
             _phase("Optical brightener", ["optical_brightener"], 0.0, 0.3, False, max_ingredients=1),
             _phase("Solvent / hydrotrope", ["solvent", "coupling", "humectant"], 0.0, 8.0, False, max_ingredients=2),
             _phase("Fragrance", ["fragrance"], 0.0, 1.0, False, max_ingredients=1),
-            _phase("Preservative", ["preservative", "biocide"], 0.0, 0.3, False, max_ingredients=1),
+            _phase("Preservative", ["preservative", "biocide"], 0.0, 0.3, False, max_ingredients=1, exclude=_NO_IODINE),
             _phase("pH adjuster", ["ph_adjuster"], 0.0, 2.0, False, max_ingredients=1),
         ],
     },
@@ -364,7 +367,7 @@ _MORE_TEMPLATES: Dict[str, dict] = {
             _phase("Fragrance", ["fragrance"], 0.2, 1.5, True, max_ingredients=1),
             _phase("Emulsifier", ["emulsifier", "surfactant"], 0.0, 2.0, False, max_ingredients=1),
             _phase("Viscosity control", ["thickener"], 0.0, 0.5, False, max_ingredients=1),
-            _phase("Preservative", ["preservative", "biocide"], 0.0, 0.2, False, max_ingredients=1),
+            _phase("Preservative", ["preservative", "biocide"], 0.0, 0.2, False, max_ingredients=1, exclude=_NO_IODINE),
             _phase("pH adjuster", ["ph_adjuster"], 0.0, 0.3, False, max_ingredients=1),
         ],
     },
@@ -413,7 +416,7 @@ _MORE_TEMPLATES: Dict[str, dict] = {
             _phase("Chelator", ["chelator"], 0.0, 5.0, False, max_ingredients=1),
             _phase("Wetter / adjuvant", ["surfactant", "wetting", "adjuvant"], 0.0, 2.0, False, max_ingredients=1,
                    exclude=_AG_SALTS + [r"\boil\b", r"concentrate"]),
-            _phase("Preservative", ["preservative", "biocide"], 0.0, 0.5, False, max_ingredients=1),
+            _phase("Preservative", ["preservative", "biocide"], 0.0, 0.5, False, max_ingredients=1, exclude=_NO_IODINE),
         ],
     },
     # Paint & coatings
@@ -431,7 +434,7 @@ _MORE_TEMPLATES: Dict[str, dict] = {
             _phase("Thickener", ["thickener"], 0.2, 2.0, True, max_ingredients=2),
             _phase("Coalescent", ["coalescent"], 0.0, 4.0, False, max_ingredients=1),
             _phase("Defoamer", ["defoamer"], 0.1, 0.5, True, max_ingredients=1),
-            _phase("In-can biocide", ["biocide", "preservative"], 0.05, 0.3, True, max_ingredients=1),
+            _phase("In-can biocide", ["biocide", "preservative"], 0.05, 0.3, True, max_ingredients=1, exclude=_NO_IODINE),
             _phase("Additives", ["wetting", "additive"], 0.0, 1.0, False, max_ingredients=1),
             _phase("pH adjuster", ["ph_adjuster"], 0.0, 0.3, False, max_ingredients=1),
         ],
@@ -463,7 +466,7 @@ _MORE_TEMPLATES: Dict[str, dict] = {
                    include=[r"silica", r"matting", r"flatting"]),
             _phase("Additives", ["wetting", "additive"], 0.0, 2.0, False, max_ingredients=2),
             _phase("Thickener", ["thickener"], 0.0, 1.0, False, max_ingredients=1),
-            _phase("In-can biocide", ["biocide", "preservative"], 0.05, 0.3, True, max_ingredients=1),
+            _phase("In-can biocide", ["biocide", "preservative"], 0.05, 0.3, True, max_ingredients=1, exclude=_NO_IODINE),
             _phase("pH adjuster", ["ph_adjuster"], 0.0, 0.3, False, max_ingredients=1),
         ],
     },
