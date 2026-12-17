@@ -728,6 +728,8 @@ def _safety_summary(report) -> dict:
         "safe": report.safe,
         "critical": report.critical_count,
         "high": report.high_count,
+        # Pairs that make the blend fail as a product (see Interaction.blocking).
+        "blocking": sum(1 for f in report.flags if f.blocking),
         "summary": report.summary,
         "flags": [
             {"ingredient_a": f.ingredient_a, "ingredient_b": f.ingredient_b,
@@ -788,23 +790,30 @@ def run_pareto_optimization(
                 error_msg=f"Interaction safety check failed ({exc.__class__.__name__}); results withheld.",
             )
         critical = [f for r in reports for f in r.flags if f.severity == "CRITICAL"]
+        blocking = [f for r in reports for f in r.flags if f.blocking and f.severity != "CRITICAL"]
         for sol, rep in zip(result.frontier, reports):
             sol.safety = _safety_summary(rep)
-        if not critical:
+        if not critical and not blocking:
             break
-        to_drop = sorted({f.ingredient_a for f in critical} - set(safety_removed))
-        pairs = sorted({f"{f.ingredient_a} × {f.ingredient_b}" for f in critical})
+        to_drop = sorted({f.ingredient_a for f in critical + blocking} - set(safety_removed))
         if attempt == _MAX_SAFETY_RETRIES or not to_drop:
             break
-        safety_notes.append("Safety: critical interaction(s) " + "; ".join(pairs)
-                            + " — re-optimized without " + ", ".join(to_drop))
+        dropping = set(to_drop)
+        for label, flags in (("Safety: critical interaction(s) ", critical),
+                             ("Compatibility: ingredients that inactivate each other ", blocking)):
+            pairs = sorted({f"{f.ingredient_a} × {f.ingredient_b}" for f in flags if f.ingredient_a in dropping})
+            if pairs:
+                gone = sorted({f.ingredient_a for f in flags if f.ingredient_a in dropping})
+                safety_notes.append(label + "; ".join(pairs) + " — re-optimized without " + ", ".join(gone))
         safety_removed.extend(to_drop)
 
     if result.success:
-        safe = [s for s in result.frontier if s.safety and s.safety["critical"] == 0]
+        safe = [s for s in result.frontier
+                if s.safety and s.safety["critical"] == 0 and s.safety["blocking"] == 0]
         dropped = len(result.frontier) - len(safe)
         if dropped:
-            safety_notes.append(f"Safety: withheld {dropped} solution(s) with critical ingredient interactions")
+            safety_notes.append(f"Safety: withheld {dropped} solution(s) with critical or "
+                                "efficacy-breaking ingredient interactions")
         if not safe:
             return ParetoResult(
                 success=False, frontier=[], recommended=None, n_solutions=0, backend=result.backend,

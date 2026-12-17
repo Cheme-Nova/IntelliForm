@@ -41,6 +41,9 @@ class Interaction:
     # For hazards that depend on concentration, e.g. a sanitizer-level 0.2% peracetic
     # acid is normal, 40% in a solvent is a fire hazard.
     min_pct_a: Optional[float] = None
+    # The blend does not work as a product (not a hazard): the Pareto gate re-runs
+    # the optimization without ingredient A, as it does for CRITICAL hazards.
+    blocking: bool = False
 
 
 @dataclass
@@ -51,6 +54,7 @@ class InteractionFlag:
     severity: str
     mechanism: str
     recommendation: str
+    blocking: bool = False
 
 
 @dataclass
@@ -289,11 +293,18 @@ _INTERACTIONS: List[Interaction] = [
         "Electrostatic incompatibility — do not co-formulate without compatibility testing.",
     ),
     Interaction(
-        "quaternary ammonium", "anionic surfactant",
+        # Biocidal quats, matched by the names they carry in the ingredient DB.
+        "quaternary ammonium|benzethonium|benzalkonium|benzyl ammonium|"
+        "didecyl dimethyl ammonium|cetylpyridinium|cetrimonium",
+        # Anionic surfactants, likewise by name (not inorganic sulfates).
+        "anionic surfactant|lauryl sulfate|laureth sulfate|lauryl ether sulfate|coco-sulfate|"
+        "olefin sulfonate|alkylbenzene sulfonate|alkane sulfonate|ester sulfonate|esters sulfonate|"
+        "sulfosuccinate|sulfoacetate|sarcosinate|isethionate|cocoyl taurate|lauroyl lactylate",
         "HIGH",
         "Quaternary ammonium compounds (quats) complex with anionic surfactants — "
         "precipitation, significant loss of antimicrobial and cleaning efficacy.",
         "Replace anionic surfactants with non-ionic alternatives when using quat actives.",
+        blocking=True,
     ),
 
     # ── PRESERVATIVE CONFLICTS ────────────────────────────────────────────────
@@ -427,6 +438,7 @@ def check_interactions(
                             severity=rule.severity,
                             mechanism=rule.mechanism,
                             recommendation=rule.recommendation,
+                            blocking=rule.blocking,
                         ))
 
     # Deduplicate
