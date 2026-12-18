@@ -1,0 +1,40 @@
+# What the API (api.main:app) needs on Render. The Streamlit Lab and local
+# development keep using requirements.txt, which adds the heavy optional stacks.
+#
+# Left out because Render switches the features off or nothing in the API
+# imports them (every import is guarded, so the fallbacks run instead):
+#   chemprop, lightning, mordredcommunity  - QSAR (INTELLIFORM_DISABLE_QSAR=1)
+#   brightway2                              - LCA (INTELLIFORM_DISABLE_BRIGHTWAY=1)
+#   graphiti-core, neo4j, shap, plotly      - not imported by the API
+#
+# Render has no GPU, so torch comes from the CPU-only index: same API for
+# botorch / gpytorch (Bayesian and MOBO optimizers) without ~2.5 GB of CUDA.
+-c constraints.txt   # exact numpy/scipy/pandas/pymoo versions
+--extra-index-url https://download.pytorch.org/whl/cpu
+
+fastapi>=0.115.0
+uvicorn>=0.30.0
+python-dotenv>=1.0.0
+requests>=2.31.0
+
+numpy>=1.24.0
+pandas>=2.0.0
+scipy>=1.11.0
+scikit-learn>=1.3.0
+pymoo>=0.6.0
+pulp>=2.7.0,<4             # PuLP 4 replaced the LpVariable API used by modules/optimizer.py
+rdkit>=2023.9.1
+pubchempy>=1.0.4
+
+torch                      # CPU build, see the index above
+gpytorch>=1.11.0
+botorch>=0.10.0
+gauche>=0.1.2              # Tanimoto kernel for the Bayesian optimizer; also pulls in JupyterLab
+
+reportlab>=4.1.0           # SDS PDF export
+supabase>=2.3.0            # optional — falls back to session memory
+groq>=0.9.0                # optional — falls back to regex parser
+anthropic>=0.25.0          # optional — Claude models
+openai>=1.0.0              # optional — GPT models
+posthog>=3.3.0
+streamlit>=1.32.0          # modules.analytics imports it at module load

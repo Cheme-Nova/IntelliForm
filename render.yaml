@@ -4,7 +4,8 @@ services:
     runtime: python
     plan: free
     rootDir: .
-    buildCommand: pip install --no-cache-dir -c constraints.txt numpy scipy pandas scikit-learn && pip install --no-cache-dir -c constraints.txt mordredcommunity rdkit && pip install --no-cache-dir -r requirements.txt
+    # Lean API set; requirements.txt (QSAR, Brightway, CUDA torch) is for the Lab and local work.
+    buildCommand: pip install --no-cache-dir -r requirements-api.txt
     startCommand: uvicorn api.main:app --host 0.0.0.0 --port $PORT
     healthCheckPath: /health
     envVars:
