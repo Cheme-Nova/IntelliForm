@@ -110,6 +110,8 @@ class SDLIngestRequest(BaseModel):
 class HealthResponse(BaseModel):
     status: str
     version: str
+    # Short git commit of the running build (Render's RENDER_GIT_COMMIT); None locally.
+    commit: Optional[str] = None
     modules: List[str]
 
 
