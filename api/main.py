@@ -124,6 +124,7 @@ def health():
     return {
         "status": "ok",
         "version": "2.1.0",
+        "commit": (os.getenv("RENDER_GIT_COMMIT") or "")[:7] or None,
         "modules": [
             "optimizer", "pareto_optimizer", "bayesian_optimizer", "ecometrics",
             "qsar", "regulatory", "vertical_regulatory", "stability",
