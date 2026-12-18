@@ -4,6 +4,7 @@ import { api, streamFormulate } from '../api/client'
 import { PUBLIC_VERTICAL_GUIDES, VERTICAL_OPTIONS } from '../constants'
 import { useAuth } from '../auth/AuthContext'
 import { saveLastRun } from '../lib/session'
+import OptimizerNotes from '../components/OptimizerNotes'
 
 /* ── Design tokens (match luxury-upgrade.css) ──────────────── */
 const ink    = '#0E1C2A'
@@ -890,6 +891,7 @@ export default function Formulate() {
                 {metrics.compliance_flags.map((f) => <div key={f} style={{ color: '#b45858', fontSize: '0.83rem', marginBottom: '0.3rem' }}>✕ {f}</div>)}
               </div>
             ) : null}
+            <OptimizerNotes notes={result?.pareto?.notes} />
           </Section>
 
           {/* Interaction safety */}
