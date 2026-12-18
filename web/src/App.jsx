@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import Sidebar from './components/Sidebar'
+import ServerWakeNotice from './components/ServerWakeNotice'
 import Formulate from './pages/Formulate'
 import EcoMetrics from './pages/EcoMetrics'
 import Certifications from './pages/Certifications'
@@ -74,6 +75,7 @@ export default function App() {
           boxSizing: 'border-box',
           background: 'transparent',
         }}>
+          <ServerWakeNotice />
           <PageComponent />
         </main>
       </div>
