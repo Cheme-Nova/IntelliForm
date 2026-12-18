@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api } from '../api/client'
+import OptimizerNotes from '../components/OptimizerNotes'
 import { ScatterChart, Scatter, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts'
 
 export default function Pareto() {
@@ -119,15 +120,17 @@ export default function Pareto() {
               Recommended balance: ${result.recommended.cost_per_kg}/kg · {result.recommended.bio_pct}% bio · {result.recommended.perf_score} performance.
             </div>
           ) : null}
+          <OptimizerNotes notes={result?.notes} dark />
         </div>
       ) : (
         <div style={{
           padding: '2rem', background: '#0D1F3C', border: '1px solid #1e3a5f',
           borderRadius: '8px', color: '#334155', textAlign: 'center', fontSize: '0.85rem'
         }}>
-          Select vertical and click Run Pareto
+          {result && !result.success ? (result.error_msg || 'No Pareto solution found.') : 'Select vertical and click Run Pareto'}
         </div>
       )}
+      {result && !result.success ? <OptimizerNotes notes={result.notes} dark /> : null}
     </div>
   )
 }
