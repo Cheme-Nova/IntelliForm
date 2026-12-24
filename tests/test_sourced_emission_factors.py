@@ -43,3 +43,9 @@ def test_unresolved_ingredient_never_gets_a_literature_factor():
                                  use_simulation=False)
     assert p.data_quality["unresolved_ingredients"] == ["Sodium Laureth Sulfate XQ-9 Imaginary"]
     assert p.data_quality["literature_factors"] == {}
+
+
+def test_las_is_petrochemical():
+    # LAS is made from linear alkylbenzene (petroleum); the catalog had it at 65% bio-based.
+    las = DB[DB["Ingredient"] == "Linear Alkylbenzene Sulfonate (LAS)"].iloc[0]
+    assert las["Bio_based_pct"] == 0 and las["Renewability_Score"] == 0

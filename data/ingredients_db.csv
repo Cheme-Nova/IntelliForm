@@ -368,7 +368,7 @@ Benzyl Alcohol (industrial),OCc1ccccc1,3.0,85,78,780,Green,Industrial Solvent/Pr
 2-Butoxyethanol,CCCCOCCCO,3.5,0,80,680,Amber,Industrial Coupling Solvent,78,2.5,6,0,industrial,Industrial Coupling Solvent,,,False
 Nonylphenol Ethoxylate (substitute),CCCCCCCCCCOC(CO)CO,5.5,72,80,480,Amber,Industrial Nonionic Surfactant,76,2.8,6,70,industrial,Industrial Nonionic Surfactant,,,True
 Sodium Lauryl Ether Sulfate (industrial),CCCCCCCCCCCCOCCCS(=O)(=O)[O-],4.0,78,85,680,Green,Industrial Anionic Surfactant,83,2.3,7,76,industrial,Industrial Anionic Surfactant,,,True
-Linear Alkylbenzene Sulfonate (LAS),CCCCCCCCCCCCC1=CC=CC=C1S(=O)(=O)[O-],3.2,65,86,1200,Green,Industrial Anionic Surfactant,80,2.5,6,63,industrial,Industrial Anionic Surfactant,,,False
+Linear Alkylbenzene Sulfonate (LAS),CCCCCCCCCCCCC1=CC=CC=C1S(=O)(=O)[O-],3.2,0,86,1200,Green,Industrial Anionic Surfactant,80,2.5,6,0,industrial,Industrial Anionic Surfactant,,,False
 Amphoteric Surfactant C12,CCCCCCCCCCCC[N+](CC([O-])=O)(C)C,5.8,78,84,380,Green,Industrial Amphoteric Surfactant,83,2.2,7,76,industrial,Industrial Amphoteric Surfactant,,,False
 Neopentyl Glycol Diacrylate,C=CC(=O)OCC(C)(C)COC(=O)C=C,8.5,0,86,280,Amber,Paint/Coatings Crosslinker,72,3.2,6,0,paint_coatings,Paint/Coatings Crosslinker,,,False
 Dipentaerythritol Hexaacrylate,C=CC(=O)OCC(COC(=O)C=C)(COC(=O)C=C)COC(=O)C=C,12.5,0,88,180,Amber,Paint/Coatings UV Crosslinker,68,3.8,5,0,paint_coatings,Paint/Coatings UV Crosslinker,,,False
@@ -1196,3 +1196,10 @@ Turmeric Powder (food grade),COc1cc(/C=C/C(=O)/C=C(/O)c2ccc(O)c(OC)c2)ccc1O,8.5,
 Ginger Extract (food),CC(=CCO)CCC(=O)c1ccc(O)c(OC)c1,12.0,100,77,200,Green,Food Functional Flavor Active,90,1.8,7,99,food,Food Functional Flavor Active,,,False
 Cinnamon Extract (food),COc1ccc(/C=C/C=O)cc1,10.5,100,77,220,Green,Food Antimicrobial Flavor Active,90,1.8,7,99,food,Food Antimicrobial Flavor Active,,,False
 Black Pepper Extract (food),O=C(/C=C/C=C/c1ccc2c(c1)OCO2)N1CCCCC1,18.0,100,78,130,Green,Food Bioavailability Enhancer,89,2.0,7,99,food,Food Bioavailability Enhancer,,,False
+Behenamidopropyl Dimethylamine,CCCCCCCCCCCCCCCCCCCCCC(=O)NCCCN(C)C,9.0,81,80,0,Green,Conditioning Agent,80,2.3,7,79,personal_care,Conditioning Agent,,,False
+Isoamyl Laurate,CCCCCCCCCCCC(=O)OCCC(C)C,9.5,100,79,0,Green,Personal Care Light Emollient,95,1.6,9,98,personal_care,Personal Care Light Emollient,,,False
+Hemisqualane (bio),CCC(C)CCCC(C)CCCC(C)C,24.0,100,81,0,Green,Personal Care Volatile Emollient,88,1.9,9,99,personal_care,Personal Care Volatile Emollient,,,False
+Heptyl Undecylenate,CCCCCCCOC(=O)CCCCCCCCC=C,14.0,100,79,0,Green,Personal Care Light Emollient,92,1.5,8,98,personal_care,Personal Care Light Emollient,,,False
+Coco-Caprylate/Caprate,CCCCCCCC(=O)OCCCCCCCCCCCC,7.5,100,79,0,Green,Personal Care Light Emollient,94,1.4,9,97,personal_care,Personal Care Light Emollient,,,False
+Cassia Hydroxypropyltrimonium Chloride,OCC1OC(OC2C(CO)OC(O)C(O)C2O)C(O)C(O)C1O,16.0,92,79,0,Green,Conditioning Polymer,90,1.6,8,92,personal_care,Conditioning Polymer,,,False
+Starch Hydroxypropyltrimonium Chloride,OCC1OC(OC2C(CO)OC(O)C(O)C2O)C(O)C(O)C1O,6.0,92,76,0,Green,Conditioning Polymer,92,1.3,8,92,personal_care,Conditioning Polymer,,,False

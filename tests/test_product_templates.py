@@ -355,3 +355,21 @@ def test_no_template_uses_iodine_as_a_preservative():
                 continue
             pats = phase.get("exclude_name_patterns") or []
             assert any(re.search(p, "Iodine (PVP-I industrial)", re.I) for p in pats), (name, phase["name"])
+
+
+@pytest.mark.parametrize("name,role", [
+    ("Behenamidopropyl Dimethylamine", "conditioning"),
+    ("Isoamyl Laurate", "oil"),
+    ("Hemisqualane (bio)", "oil"),
+    ("Heptyl Undecylenate", "oil"),
+    ("Coco-Caprylate/Caprate", "oil"),
+    ("Cassia Hydroxypropyltrimonium Chloride", "conditioning"),
+    ("Starch Hydroxypropyltrimonium Chloride", "conditioning"),
+])
+def test_plant_silicone_replacements_fit_the_conditioner(name, role):
+    from modules.product_templates import assign_roles, template_pool
+    row = PC[PC["Ingredient"] == name]
+    assert len(row) == 1, name
+    assert assign_roles(row).iloc[0] == role
+    pool, _ = template_pool(PC, get_template("rinse_off_conditioner"))
+    assert name in set(pool["Ingredient"])
