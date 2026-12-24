@@ -44,6 +44,9 @@ class ParetoSolution:
     # Ingredient interaction screen (modules.interaction_checker); set on every
     # solution returned by run_pareto_optimization.
     safety: Optional[dict] = None
+    # Performance points from surfactant synergy (modules.surfactant_synergy),
+    # already included in perf_score; None when synergy is not modelled.
+    synergy_bonus: Optional[float] = None
 
 
 @dataclass
@@ -53,11 +56,13 @@ class ParetoResult:
     frontier: List[ParetoSolution]     # all Pareto-optimal blends
     recommended: Optional[ParetoSolution]  # best trade-off (TOPSIS selection)
     n_solutions: int
-    backend: str                       # "nsga3" | "weighted_sum" | "pulp_fallback"
+    backend: str                       # "exact_milp" | "nsga3" | "nsga3_template" | "weighted_sum"
     error_msg: Optional[str] = None
     notes: List[str] = field(default_factory=list)   # constraints applied, pool info
     pool_size: Optional[int] = None
     product_template: Optional[str] = None   # template the blends were built or scored against
+    # How the frontier was computed: solver, versions, seed, limits (reproducibility).
+    provenance: Optional[dict] = None
 
 
 # ── NSGA-III backend (pymoo) ──────────────────────────────────────────────────
@@ -236,6 +241,187 @@ def _run_nsga3(
         n_solutions=len(solutions),
         backend="nsga3",
     )
+
+
+# ── Exact multi-objective MILP backend (HiGHS via scipy) ─────────────────────
+
+EXACT_MIN_DOSE = 0.005        # an ingredient in the blend is at least 0.5% (no slivers)
+EXACT_MAX_INGREDIENTS = 10    # same manufacturability limit the NSGA-III decoder applies
+EXACT_GRID = 7                # epsilon levels per constrained objective (bio, perf)
+_EXACT_RHO = 1e-3             # augmentation weight (AUGMECON): no weakly dominated points
+_EXACT_TIME_LIMIT_S = 5.0     # per MILP solve
+
+
+def _run_exact(
+    db: pd.DataFrame,
+    max_cost: float,
+    min_bio: float,
+    min_perf: float,
+    group_bounds: Optional[List[Tuple[str, np.ndarray, float]]] = None,
+    ingredient_caps: Optional[np.ndarray] = None,
+    grade_groups: Optional[List[List[int]]] = None,
+    family_bounds: Optional[List[Tuple[str, np.ndarray, float]]] = None,
+    min_dose: float = EXACT_MIN_DOSE,
+    max_ingredients: int = EXACT_MAX_INGREDIENTS,
+    n_grid: int = EXACT_GRID,
+    synergy_terms: Optional[list] = None,
+) -> Optional[ParetoResult]:
+    """Exact Pareto frontier by the augmented epsilon-constraint method.
+
+    Cost, bio-based % and performance are mass-weighted sums, so the problem is
+    a multi-objective MILP and its frontier can be computed exactly. A genetic
+    algorithm such as NSGA-III only approximates it: on this model it returns
+    blends that an LP beats on all three objectives at once.
+
+    Variables: mass fraction x_j and a use indicator y_j per ingredient, one
+    z_k per synergy term and a total credit t.
+      sum x = 1;  cost <= max_cost;  bio >= min_bio;  perf >= min_perf
+      dose_j * y_j <= x_j <= cap_j * y_j      (semi-continuous minimum dose)
+      sum y <= max_ingredients                (cardinality)
+      sum_{j in grade group} y_j <= 1         (one grade per substance)
+      sum_{j in family} x_j <= family cap     (family caps)
+      mask . x <= ub                          (vertical function limits)
+      z_k <= X_A,  z_k <= X_B                 (synergy term k: class totals A, B)
+      t <= sum_k s_k z_k,  t <= MAX_BONUS     (capped credit)
+    Performance is p . x + t. Credit is concave in x, so this is exact: an
+    optimum sets t to min(MAX_BONUS, sum_k s_k min(X_A, X_B)), and the
+    reported performance is computed from x, never from z or t. See
+    modules.surfactant_synergy.
+    For each (bio, perf) level on an n_grid x n_grid grid between the minimums
+    and the best reachable value, minimise cost - rho * (bio + perf slack).
+    Deterministic for a given pool and limits. Returns None if scipy's MILP
+    solver is unavailable.
+    """
+    try:
+        from scipy.optimize import milp, LinearConstraint, Bounds
+    except ImportError:
+        return None
+
+    n = len(db)
+    if n == 0:
+        return None
+    terms = [tm for tm in (synergy_terms or []) if tm[4] > 0]
+    m = len(terms) + (1 if terms else 0)          # z_k per term, then t
+    N = 2 * n + m
+    c = db["Cost_USD_kg"].to_numpy(dtype=float)
+    b = db["Bio_based_pct"].to_numpy(dtype=float)
+    p = db["Performance_Score"].to_numpy(dtype=float)
+    caps = np.ones(n) if ingredient_caps is None else np.minimum(np.nan_to_num(ingredient_caps, posinf=1.0), 1.0)
+    dose = np.minimum(min_dose, caps)      # a regulatory cap below the dose (nitrite 200 ppm) wins
+
+    def vec(x=None, y=None, z=None):
+        v = np.zeros(N)
+        if x is not None: v[:n] = x
+        if y is not None: v[n:2 * n] = y
+        if z is not None: v[2 * n:] = z
+        return v
+
+    C, B = vec(x=c), vec(x=b)
+    if terms:
+        from modules.surfactant_synergy import synergy_bonus, MAX_BONUS
+        zt = np.zeros(m); zt[-1] = 1.0
+        P = vec(x=p, z=zt)
+    else:
+        P = vec(x=p)
+
+    def true_perf(x):
+        return float(x @ p) + (synergy_bonus(x, terms) if terms else 0.0)
+
+    rows, lo, hi = [], [], []
+
+    def add(row, lower, upper):
+        rows.append(row); lo.append(lower); hi.append(upper)
+
+    add(vec(x=np.ones(n)), 1.0, 1.0)
+    add(C, -np.inf, max_cost)
+    add(B, min_bio, np.inf)
+    add(P, min_perf, np.inf)
+    eye = np.eye(n)
+    for j in range(n):
+        add(vec(x=eye[j], y=-caps[j] * eye[j]), -np.inf, 0.0)
+        add(vec(x=eye[j], y=-dose[j] * eye[j]), 0.0, np.inf)
+    add(vec(y=np.ones(n)), 0.0, float(max_ingredients))
+    for grp in grade_groups or []:
+        r = np.zeros(N); r[[n + j for j in grp]] = 1.0
+        add(r, 0.0, 1.0)
+    for _label, mask, ub in list(group_bounds or []) + list(family_bounds or []):
+        add(vec(x=mask), -np.inf, float(ub))
+    for k, (_a, _b, ma, mb, _s, _beta) in enumerate(terms):
+        for members in (ma, mb):
+            r = np.zeros(N); r[2 * n + k] = 1.0; r[members] = -1.0
+            add(r, -np.inf, 0.0)
+    if terms:
+        r = np.zeros(N); r[-1] = 1.0
+        for k, tm in enumerate(terms):
+            r[2 * n + k] = -tm[4]
+        add(r, -np.inf, 0.0)                       # t <= sum_k s_k z_k
+    base_A, base_lo, base_hi = np.array(rows), np.array(lo), np.array(hi)
+    integrality = np.r_[np.zeros(n), np.ones(n), np.zeros(m)]
+    z_hi = np.r_[np.ones(len(terms)), [MAX_BONUS]] if terms else np.zeros(0)
+    bounds = Bounds(np.zeros(N), np.r_[caps, np.ones(n), z_hi])
+    opts = {"disp": False, "time_limit": _EXACT_TIME_LIMIT_S}
+
+    def solve(obj, extra=()):
+        A, l, u = base_A, base_lo, base_hi
+        if extra:
+            A = np.vstack([A] + [e[0] for e in extra])
+            l = np.r_[l, [e[1] for e in extra]]
+            u = np.r_[u, [e[2] for e in extra]]
+        res = milp(obj, constraints=LinearConstraint(A, l, u),
+                   integrality=integrality, bounds=bounds, options=opts)
+        return res.x[:n] if res.x is not None and res.status in (0, 1) else None
+
+    # Payoff table: the best reachable bio and perf bound the epsilon grid.
+    x_c = solve(C - 1e-6 * P)
+    if x_c is None:
+        return ParetoResult(
+            success=False, frontier=[], recommended=None, n_solutions=0, backend="exact_milp",
+            error_msg="No blend meets the cost, bio-based and performance limits with this pool "
+                      "(the exact solver proves this; it also applies the per-ingredient and family caps, "
+                      "one grade per substance and a 0.5% minimum dose). Try relaxing constraints.")
+    x_b, x_p = solve(-B), solve(-P)
+    b_max = float(x_b @ b) if x_b is not None else float(x_c @ b)
+    p_max = true_perf(x_p) if x_p is not None else true_perf(x_c)
+    b_lo, p_lo = max(min_bio, float(x_c @ b)), max(min_perf, true_perf(x_c))
+    b_rng, p_rng = max(b_max - b_lo, 1e-6), max(p_max - p_lo, 1e-6)
+    c_rng = max(float(np.ptp(c)), 1e-6)
+    aug = C / c_rng - _EXACT_RHO * (B / b_rng + P / p_rng)
+
+    xs = [x for x in (x_c, x_b, x_p) if x is not None]
+    for eb in np.linspace(b_lo, b_max, n_grid):
+        for ep in np.linspace(p_lo, p_max, n_grid):
+            x = solve(aug, extra=[(B[None, :], eb - 1e-9, np.inf), (P[None, :], ep - 1e-9, np.inf)])
+            if x is not None:
+                xs.append(x)
+
+    solutions, seen = [], set()
+    for x in xs:
+        x = np.where(x > 1e-7, x, 0.0)
+        x = x / x.sum()
+        key = tuple(np.round(x, 4))
+        if key in seen:
+            continue
+        seen.add(key)
+        order = [j for j in np.argsort(-x) if x[j] > 0]
+        sol = ParetoSolution(
+            blend={str(db["Ingredient"].iat[j]): round(float(x[j]) * 100, 2) for j in order},
+            cost_per_kg=round(float(x @ c), 2), bio_pct=round(float(x @ b), 1),
+            perf_score=round(true_perf(x), 1), eco_score=None, solution_id=0)
+        if terms:
+            sol.synergy_bonus = round(true_perf(x) - float(x @ p), 2)
+        solutions.append(sol)
+
+    frontier = _pareto_filter(solutions)
+    # Rounded objectives can tie; keep one blend per objective vector.
+    unique, keys = [], set()
+    for s in frontier:
+        k = (s.cost_per_kg, s.bio_pct, s.perf_score)
+        if k not in keys:
+            keys.add(k); unique.append(s)
+    for i, s in enumerate(unique):
+        s.solution_id = i
+    return ParetoResult(success=True, frontier=unique, recommended=_topsis_select(unique),
+                        n_solutions=len(unique), backend="exact_milp")
 
 
 # ── Product-template NSGA-III ─────────────────────────────────────────────────
@@ -753,6 +939,8 @@ def run_pareto_optimization(
     apply_clean_label: bool = True,
     max_single_ingredient_pct: Optional[float] = None,
     product_template: Optional[str] = None,
+    solver: str = "auto",
+    surfactant_synergy: bool = False,
 ) -> ParetoResult:
     """
     Run multi-objective Pareto optimization behind an interaction safety gate.
@@ -777,6 +965,7 @@ def run_pareto_optimization(
             exclude_ingredients=list(exclude_ingredients or []) + safety_removed,
             exclude_ethoxylates=exclude_ethoxylates, apply_clean_label=apply_clean_label,
             max_single_ingredient_pct=max_single_ingredient_pct, product_template=product_template,
+            solver=solver, surfactant_synergy=surfactant_synergy,
         )
         if not result.success:
             break
@@ -858,13 +1047,27 @@ def _run_pareto_core(
     apply_clean_label: bool = True,
     max_single_ingredient_pct: Optional[float] = None,
     product_template: Optional[str] = None,
+    solver: str = "auto",
+    surfactant_synergy: bool = False,
 ) -> ParetoResult:
     """
     Run multi-objective Pareto optimization.
 
-    Tries NSGA-III (pymoo) first for a true Pareto frontier. Falls back to
-    weighted-sum enumeration via PuLP if pymoo is unavailable, errors, or
-    finds no feasible solutions.
+    solver: "auto" (default) or "exact" computes the exact frontier with the
+        HiGHS MILP backend (_run_exact): the objectives are linear, so this is
+        the true Pareto set, and it is deterministic. "nsga3" forces the
+        genetic algorithm. "auto" falls back to NSGA-III, then weighted-sum
+        enumeration, if the exact solver is unavailable or fails. Product
+        templates always use NSGA-III: their bio-based % (non-water basis) and
+        HLB match are not linear in composition.
+    Same-substance grades (modules.substance_registry) may not be combined in
+    the exact backend, and when an ingredient cap is set (70% by default in
+    functional-system mode) each surfactant family is held to the same cap,
+    so three grades of SLES cannot stack into one "blend".
+    surfactant_synergy: add a pairwise performance credit for synergistic
+        surfactant pairs (anionic/amphoteric, anionic/nonionic, ...), from
+        regular-solution theory (modules.surfactant_synergy). Exact backend
+        only; off by default.
 
     target_function: design a *functional system* (e.g. "emulsifier",
         "surfactant", "thickener") — the ingredient pool is restricted to
@@ -990,6 +1193,9 @@ def _run_pareto_core(
                 caps[j] = min(caps[j], cap)
                 notes.append(f"Regulatory cap: {nm} ≤ {cap*1e6:g} ppm")
 
+    if surfactant_synergy and (template is not None or solver == "nsga3"):
+        notes.append("Surfactant synergy is modelled only by the exact solver; not applied here.")
+
     if template is not None:
         try:
             result = _run_template_nsga3(pool, template, max_cost, min_bio, min_perf,
@@ -1033,6 +1239,63 @@ def _run_pareto_core(
             notes.append(msg + "; emulsifiers without HLB data are left out.")
         return _finish(result, pool, notes, names, template, scored_by_default=False)
 
+    if solver not in ("auto", "exact", "nsga3"):
+        return ParetoResult(success=False, frontier=[], recommended=None, n_solutions=0, backend="none",
+                            error_msg=f"Unknown solver '{solver}'. Use 'auto', 'exact' or 'nsga3'.")
+
+    if solver in ("auto", "exact"):
+        from modules.substance_registry import grade_groups, family_groups
+        grades = list(grade_groups(names).values())
+        family_bounds: List[Tuple[str, np.ndarray, float]] = []
+        if max_single_ingredient_pct:
+            for fam, members in family_groups(names).items():
+                if len(members) > 1:
+                    mask = np.zeros(len(names)); mask[members] = 1.0
+                    family_bounds.append((fam, mask, max_single_ingredient_pct / 100.0))
+        terms = None
+        if surfactant_synergy and not target_function:
+            notes.append("Surfactant synergy applies to functional surfactant systems (target_function); "
+                         "not applied to this blend.")
+        elif surfactant_synergy:
+            from modules.surfactant_synergy import synergy_terms, MAX_BONUS
+            fcol = "Primary_Function" if "Primary_Function" in pool.columns else "Function"
+            terms = synergy_terms(names, pool[fcol].astype(str).tolist() if fcol in pool.columns else None)
+            notes.append("Surfactant synergy (regular-solution beta by ionic class, credit capped at "
+                         f"{MAX_BONUS:g} points): " + (", ".join(f"{a}/{b_} beta {beta:g}"
+                                                            for a, b_, _ma, _mb, _s, beta in terms)
+                                                      or "no synergistic class pair in this pool"))
+        try:
+            exact = _run_exact(pool, max_cost, min_bio, min_perf, group_bounds=group_bounds,
+                               ingredient_caps=caps, grade_groups=grades, family_bounds=family_bounds,
+                               synergy_terms=terms)
+            exact_error = None
+        except Exception as exc:
+            exact, exact_error = None, f"{type(exc).__name__}: {exc}"
+        # An infeasible exact result is a proof, so it is returned rather than handed
+        # to a heuristic; fall back only when the exact solver could not run.
+        if exact is not None:
+            notes.append(f"Exact frontier (HiGHS MILP, augmented epsilon-constraint, {EXACT_GRID}x{EXACT_GRID} "
+                         f"grid): minimum dose {EXACT_MIN_DOSE*100:g}%, at most {EXACT_MAX_INGREDIENTS} ingredients")
+            if grades:
+                notes.append(f"One grade per substance across {len(grades)} multi-grade substances "
+                             "(e.g. " + ", ".join(sorted({substance_key_of(names, g) for g in grades})[:3]) + ")")
+            if family_bounds:
+                notes.append("Family caps: " + ", ".join(f"{f} ≤ {ub*100:g}%" for f, _m, ub in family_bounds))
+            exact.provenance = _provenance("exact_milp", pool, max_cost, min_bio, min_perf,
+                                           surfactant_synergy=bool(surfactant_synergy))
+            if not exact.success:
+                exact.notes = notes
+                exact.pool_size = len(names)
+                return exact
+            default = None if target_function else pt.default_template_for(vertical)
+            return _finish(exact, pool, notes, names, default, scored_by_default=True)
+        if solver == "exact":
+            return ParetoResult(success=False, frontier=[], recommended=None, n_solutions=0,
+                                backend="exact_milp", notes=notes,
+                                error_msg=f"Exact solver unavailable ({exact_error or 'scipy.optimize.milp missing'}).")
+        notes.append("Exact solver unavailable or infeasible; used NSGA-III"
+                     + (f" ({exact_error})" if exact_error else ""))
+
     nsga3_error = None
     try:
         nsga3_result = _run_nsga3(pool, max_cost, min_bio, min_perf,
@@ -1044,6 +1307,8 @@ def _run_pareto_core(
 
     if nsga3_result is not None and nsga3_result.success and nsga3_result.frontier:
         result = nsga3_result
+        result.provenance = _provenance("nsga3", pool, max_cost, min_bio, min_perf, seed=42,
+                                        n_gen=n_gen, pop_size=pop_size)
     else:
         result = _run_weighted_sum(pool, max_cost, min_bio, min_perf)
         if nsga3_error:
@@ -1055,6 +1320,36 @@ def _run_pareto_core(
 
     default = None if target_function else pt.default_template_for(vertical)
     return _finish(result, pool, notes, names, default, scored_by_default=True)
+
+
+def substance_key_of(names: List[str], group: List[int]) -> str:
+    from modules.substance_registry import substance_key
+    return substance_key(names[group[0]])
+
+
+def _provenance(backend: str, pool: pd.DataFrame, max_cost: float, min_bio: float, min_perf: float,
+                **extra) -> dict:
+    """What a caller needs to reproduce the frontier."""
+    import hashlib
+    import scipy
+    cols = [c for c in ("Ingredient", "Cost_USD_kg", "Bio_based_pct", "Performance_Score") if c in pool.columns]
+    digest = hashlib.sha256(pd.util.hash_pandas_object(pool[cols], index=False).values.tobytes()).hexdigest()
+    prov = {"backend": backend, "numpy": np.__version__, "scipy": scipy.__version__,
+            "pool_sha256": digest[:16], "pool_size": len(pool),
+            "limits": {"max_cost": max_cost, "min_bio": min_bio, "min_perf": min_perf}}
+    if backend == "exact_milp":
+        prov.update(solver="HiGHS (scipy.optimize.milp)", method="augmented epsilon-constraint",
+                    grid=EXACT_GRID, min_dose=EXACT_MIN_DOSE, max_ingredients=EXACT_MAX_INGREDIENTS,
+                    deterministic=True)
+    else:
+        try:
+            import pymoo
+            prov["pymoo"] = pymoo.__version__
+        except Exception:
+            pass
+        prov["deterministic"] = False   # same seed, but results vary across library versions / platforms
+    prov.update(extra)
+    return prov
 
 
 def _finish(result: ParetoResult, pool: pd.DataFrame, notes: List[str], names: List[str],

@@ -16,8 +16,13 @@ Computation engine tier (best available at runtime):
      Auditable computation trace without requiring an ecoinvent licence.
      pip install brightway2
 
-  3. Built-in factors  — IPCC AR6 / ecoinvent 3.9 look-up table
-     (existing behaviour; no extra deps).
+  3. Built-in factors  — the ingredient database's CarbonFootprint values
+     and IntelliForm's own default table (no extra deps). Not ecoinvent data.
+
+Ingredient names are matched to the database exactly, then by substance key
+(grade tags stripped, see modules.substance_registry). An ingredient that
+matches nothing gets a conservative synthetic proxy factor, earns no avoided
+emissions and no reduction advice, and is listed under data_quality.
 
 The key audit upgrade: with Brightway2 active, the passport records
 the exact LCIA method key, database version, and computation UUID —
@@ -41,6 +46,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, date
@@ -80,7 +86,7 @@ _GWP_METHOD_KEYS   = [
 _BW_READY: bool = False           # set to True after first successful init
 
 
-# ── Hardcoded emission factors — IPCC AR6 / ecoinvent 3.9 look-up ─────────────
+# ── Built-in default emission factors (IntelliForm table, not ecoinvent) ─────
 
 EMISSION_FACTORS: Dict[str, float] = {
     "default_synthetic":     3.5,
@@ -154,6 +160,10 @@ class IngredientEmission:
     transport_km:        float
     transport_emissions: float
     bw_computed:         bool = False   # True if Brightway2 calculated this EF
+    # Where the factor came from: "brightway2", a literature citation
+    # (data/emission_factors_sourced.csv), "ingredient database", "default table"
+    # or "unresolved proxy".
+    ef_source:           str = ""
 
 
 @dataclass
@@ -211,6 +221,10 @@ class CarbonPassport:
     # Audit
     blockchain_hash: str
     verifier:        str
+
+    # Input data quality: unresolved (proxy) ingredients and the share of the
+    # footprint that rests on them.
+    data_quality: Dict = field(default_factory=dict)
 
 
 # ── Brightway2 setup ──────────────────────────────────────────────────────────
@@ -424,6 +438,67 @@ def _get_emission_factor(ingredient: str, bio_pct: float) -> float:
     return EMISSION_FACTORS["default_synthetic"]
 
 
+# Proxy for an ingredient that matches nothing in the database: the synthetic
+# default, so an unknown input never makes a footprint look better.
+UNRESOLVED_PROXY_EF = EMISSION_FACTORS["default_synthetic"]
+AVOIDED_BASELINE_EF = EMISSION_FACTORS["default_petrochemical"]
+_NO_AVOIDED_RE = ("water", "aqua")
+
+
+_SOURCED_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+                             "data", "emission_factors_sourced.csv")
+_SOURCED: Optional[List[dict]] = None
+
+
+def _sourced_factors() -> List[dict]:
+    """Literature emission factors (per kg active), loaded once."""
+    global _SOURCED
+    if _SOURCED is None:
+        try:
+            rows = pd.read_csv(_SOURCED_PATH).to_dict("records")
+            for r in rows:
+                r["_rx"] = re.compile(str(r["name_pattern"]), re.I)
+            _SOURCED = rows
+        except Exception as exc:    # a missing table must not block a passport
+            log.debug("sourced emission factors unavailable: %s", exc)
+            _SOURCED = []
+    return _SOURCED
+
+
+def _sourced_factor(ingredient: str, bio_pct: float) -> Optional[dict]:
+    """Published factor for an ingredient, or None.
+
+    Oleo- and petro-based rows of one surfactant are told apart by the
+    ingredient's bio-based share (>= 50% -> oleo). A row with max_eo applies
+    only to grades with no stated EO number or at most that many EO units. Factors are per kg of 100%
+    active substance; catalog ingredients are taken to be on that basis.
+    """
+    from modules.substance_registry import substance_key
+    names = (ingredient.lower(), substance_key(ingredient))
+    origin = "oleo" if bio_pct >= 50 else "petro"
+    eo = re.search(r"(\d+)\s*-?\s*eo\b", ingredient, re.I)
+    for r in _sourced_factors():
+        if not (any(r["_rx"].search(n) for n in names) and r["origin"] in ("any", origin)):
+            continue
+        max_eo = r.get("max_eo")
+        if eo and max_eo == max_eo and str(max_eo).strip() and int(eo.group(1)) > int(float(max_eo)):
+            continue   # e.g. SLES 7EO is not the 2EO grade the source measured
+        return r
+    return None
+
+
+def _resolve_db_name(ingredient: str, idx: pd.DataFrame) -> Optional[str]:
+    """Database row for an ingredient name: exact match, else same substance key."""
+    if ingredient in idx.index:
+        return ingredient
+    from modules.substance_registry import substance_key
+    key = substance_key(ingredient)
+    for name in idx.index:
+        if substance_key(str(name)) == key:
+            return str(name)
+    return None
+
+
 # ── Grading ───────────────────────────────────────────────────────────────────
 
 def _carbon_intensity_grade(pcf: float) -> str:
@@ -564,25 +639,42 @@ def generate_carbon_passport(
     total_scope3 = 0.0
     total_avoided = 0.0
 
+    unresolved: List[str] = []
+    matched: Dict[str, str] = {}
+    sourced_used: Dict[str, str] = {}
     for ing, pct in blend.items():
         kg_ing  = batch_kg * (pct / total_pct)
-        bio_pct = float(idx.loc[ing, "Bio_based_pct"]) if ing in idx.index else 50.0
+        row     = _resolve_db_name(ing, idx)
+        is_water = ing.strip().lower() in _NO_AVOIDED_RE
+        if row is not None and row != ing:
+            matched[ing] = row
+        bio_pct = float(idx.loc[row, "Bio_based_pct"]) if row is not None else 0.0
 
         # Try Brightway2 EF first, fall back to built-in
         bw_ef = _bw_ingredient_ef(ing, bw_db_name) if bw_db_name else None
+        sourced = _sourced_factor(ing, bio_pct) if row is not None else None
         if bw_ef is not None and bw_ef > 0:
-            ef         = bw_ef
-            bw_computed = True
-        elif ing in idx.index and "CarbonFootprint_kgCO2eq" in idx.columns:
-            ef          = float(idx.loc[ing, "CarbonFootprint_kgCO2eq"])
-            bw_computed = False
-        else:
+            ef, bw_computed, ef_source = bw_ef, True, "brightway2"
+        elif sourced is not None:
+            ef, bw_computed = float(sourced["ef_kgco2e_per_kg_active"]), False
+            ef_source = f"{sourced['label']}: {sourced['source']}"
+            sourced_used[ing] = ef_source
+        elif row is not None and "CarbonFootprint_kgCO2eq" in idx.columns:
+            ef          = float(idx.loc[row, "CarbonFootprint_kgCO2eq"])
+            bw_computed, ef_source = False, "ingredient database"
+        elif row is not None or is_water:
             ef          = _get_emission_factor(ing, bio_pct)
-            bw_computed = False
+            bw_computed, ef_source = False, "default table"
+        else:
+            ef          = UNRESOLVED_PROXY_EF
+            bw_computed, ef_source = False, "unresolved proxy"
+            unresolved.append(ing)
 
         scope3   = kg_ing * ef
-        avoided  = max(0.0, kg_ing * (bio_pct / 100) *
-                       (EMISSION_FACTORS["default_petrochemical"] - ef))
+        # Avoided emissions vs a fossil baseline only for resolved, bio-based
+        # ingredients; water and unknown inputs replace nothing.
+        avoided  = 0.0 if (row is None or is_water) else max(
+            0.0, kg_ing * (bio_pct / 100) * (AVOIDED_BASELINE_EF - ef))
 
         region      = supplier_regions.get(ing, "US")
         transport_km = {"US": 500, "EU": 800, "China": 12000,
@@ -601,6 +693,7 @@ def generate_carbon_passport(
             supplier_region=region, transport_km=transport_km,
             transport_emissions=round(transport_co2, 4),
             bw_computed=bw_computed,
+            ef_source=ef_source,
         ))
 
     scope3_per_kg = total_scope3 / batch_kg
@@ -682,7 +775,7 @@ def generate_carbon_passport(
 
     # ── Reduction opportunities ───────────────────────────────────────────────
     reduction_opps = []
-    for e in sorted_ings[:3]:
+    for e in [e for e in sorted_ings if e.ingredient not in unresolved][:3]:
         if e.emission_factor > 2.0 and e.bio_based_pct < 80:
             saving_kg = e.kg_per_batch * (e.emission_factor - 1.2)
             reduction_opps.append({
@@ -719,8 +812,8 @@ def generate_carbon_passport(
         )
     else:
         methodology = (
-            "ISO 14067:2018 | GHG Protocol Product Standard | "
-            "IPCC AR6 WG3 emission factors | ecoinvent 3.9 (look-up)"
+            "ISO 14067:2018 | GHG Protocol Product Standard | IPCC AR6 GWP100 | "
+            "IntelliForm built-in emission factors (not ecoinvent)"
         )
 
     # ── Blockchain hash ───────────────────────────────────────────────────────
@@ -758,7 +851,8 @@ def generate_carbon_passport(
         vs_industry_average=None,
         # Grade the reportable footprint. ISO 14067:2018 does not allow avoided
         # emissions to be deducted from a PCF, so they must not improve the grade.
-        carbon_intensity_grade=_carbon_intensity_grade(total_pcf),
+        # A grade resting on proxy factors for unknown ingredients is not a rating.
+        carbon_intensity_grade=_carbon_intensity_grade(total_pcf) + (" (provisional)" if unresolved else ""),
         cbam_applicable=cbam_ok,
         cbam_declaration_data=cbam_data,
         iso_14067_compliant=False,
@@ -769,6 +863,19 @@ def generate_carbon_passport(
         potential_reduction_pct=round(min(potential_reduction, 75.0), 1),
         blockchain_hash=blockchain_hash,
         verifier=f"IntelliForm™ v1.5 | ChemeNova LLC | {computation_engine}",
+        data_quality={
+            "unresolved_ingredients": unresolved,
+            "unresolved_share_of_pcf_pct": round(
+                100 * sum(e.scope3_upstream for e in ingredient_emissions if e.ingredient in unresolved)
+                / batch_total_co2, 1) if batch_total_co2 > 0 else 0.0,
+            "unresolved_proxy_ef_kgco2eq_per_kg": UNRESOLVED_PROXY_EF,
+            "matched_by_substance": matched,
+            "literature_factors": sourced_used,
+            "avoided_emissions_baseline_ef_kgco2eq_per_kg": AVOIDED_BASELINE_EF,
+            "note": ("Unresolved ingredients use a conservative synthetic proxy factor, earn no "
+                     "avoided emissions and get no reduction advice; resolve them to a database "
+                     "ingredient for a usable footprint.") if unresolved else "All ingredients resolved.",
+        },
     )
 
 
@@ -829,6 +936,7 @@ def passport_to_json(passport: CarbonPassport) -> str:
             "lca_database": passport.lca_database,
         },
         "reduction_pathway": passport.reduction_opportunities,
+        "data_quality": passport.data_quality,
         "audit": {
             "blockchain_hash":    passport.blockchain_hash,
             "verifier":           passport.verifier,

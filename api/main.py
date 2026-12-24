@@ -266,6 +266,8 @@ def optimize_pareto(req: ParetoRequest):
             exclude_ethoxylates=req.exclude_ethoxylates,
             product_template=product_template,
             max_single_ingredient_pct=req.max_single_ingredient_pct,
+            solver=req.solver,
+            surfactant_synergy=req.surfactant_synergy,
         )
         return _serialize(result)
     except Exception as e:

@@ -1,0 +1,11 @@
+name_pattern,origin,ef_kgco2e_per_kg_active,erasm_sle_no,label,source,max_eo
+sodium laureth sulfate|sodium lauryl ether sulfate|^sles\b,oleo,1.185,6,C12-C14 sodium alkyl ether sulphate 2EO (oleo),"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",3
+sodium laureth sulfate|sodium lauryl ether sulfate|^sles\b,petro,2.428,7,C12-C13 sodium alkyl ether sulphate 2EO (petro),"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",3
+sodium lauryl sulfate,any,1.629,5,C12-C14 sodium alkyl sulphate,"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",
+cocamidopropyl betaine,any,2.455,28,C8-C18 alkyl amidopropyl betaine,"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",
+sodium cocoamphoacetate,any,2.395,32,Sodium cocoamphoacetate,"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",
+cocamide dea|cocamide diethanolamine|coconut diethanolamide,any,-0.887,16,Cocamide diethanolamine (net biogenic uptake),"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",
+lauramine oxide|lauryl dimethyl amine oxide,any,2.745,20,C12-C14 amine oxide,"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",
+linear alkylbenzene sulfonate|\blas\b,any,1.746,2,Linear alkylbenzene sulphonic acid (acid form),"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",
+sodium cumenesulfonate|sodium cumene sulfonate,any,1.738,30,Sodium cumene sulphonate,"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",
+esterquat,any,0.495,24,C16-C18 triethanolamine esterquat,"Schowanek et al. 2018, Int J LCA 23:867-886, doi:10.1007/s11367-017-1384-x, Table 4 (EU market mix, ref. year 2011, 100% active)",

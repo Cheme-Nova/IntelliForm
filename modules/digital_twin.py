@@ -40,19 +40,40 @@ from modules.analytics import track
 
 # ── Scale tiers ────────────────────────────────────────────────────────────────
 
+# Tiers are set by the vessel a batch needs, not by mass alone: liquid batches
+# fill a vessel to about 75% of its volume (headspace for vortex, foam and
+# expansion), so 1 t at ~1 kg/L needs a ~1.33 m³ vessel, beyond pilot scale.
+WORKING_VOLUME_FRACTION = 0.75
+ASSUMED_DENSITY_KG_L = 1.0
+
 SCALE_TIERS = {
-    "lab":        {"label": "Lab",        "max_kg": 1,       "vessel": "Beaker / overhead stirrer (0.1–1 L)"},
-    "bench":      {"label": "Bench",      "max_kg": 25,      "vessel": "Jacketed reactor (5–25 L)"},
-    "pilot":      {"label": "Pilot",      "max_kg": 1000,    "vessel": "Pilot reactor / mixing tank (50 L–1 m³)"},
-    "production": {"label": "Production", "max_kg": 50000,   "vessel": "Production reactor / tank farm (1–50 m³)"},
+    "lab":        {"label": "Lab",        "max_vessel_l": 2,     "vessel": "Beaker / overhead stirrer (0.1–2 L)"},
+    "bench":      {"label": "Bench",      "max_vessel_l": 50,    "vessel": "Jacketed reactor (5–50 L)"},
+    "pilot":      {"label": "Pilot",      "max_vessel_l": 1000,  "vessel": "Pilot reactor / mixing tank (50 L–1 m³)"},
+    "production": {"label": "Production", "max_vessel_l": 60000, "vessel": "Production reactor / tank farm (1–60 m³)"},
 }
+for _cfg in SCALE_TIERS.values():   # largest batch per tier, kept for callers that read it
+    _cfg["max_kg"] = _cfg["max_vessel_l"] * WORKING_VOLUME_FRACTION * ASSUMED_DENSITY_KG_L
+
+
+def required_vessel_l(batch_kg: float, density_kg_l: float = ASSUMED_DENSITY_KG_L) -> float:
+    """Nominal vessel volume (L) for a batch at the working-volume fill."""
+    return batch_kg / density_kg_l / WORKING_VOLUME_FRACTION
 
 
 def _scale_tier(batch_kg: float) -> str:
+    need = required_vessel_l(batch_kg)
     for tier, cfg in SCALE_TIERS.items():
-        if batch_kg <= cfg["max_kg"]:
+        if need <= cfg["max_vessel_l"]:
             return tier
     return "production"
+
+
+def _vessel_text(tier: str, batch_kg: float) -> str:
+    need = required_vessel_l(batch_kg)
+    size = f"{need:,.1f} L" if need < 1000 else f"{need / 1000:,.2f} m³"
+    return (f"{SCALE_TIERS[tier]['vessel']}; needs ≥ {size} at "
+            f"{WORKING_VOLUME_FRACTION:.0%} working volume (~{ASSUMED_DENSITY_KG_L:g} kg/L)")
 
 
 # ── Process step templates by manufacturing process type ───────────────────────
@@ -473,7 +494,7 @@ def simulate_manufacturing(
         batch_kg=batch_kg,
         scale_tier=tier,
         scale_label=tier_cfg["label"],
-        recommended_vessel=tier_cfg["vessel"],
+        recommended_vessel=_vessel_text(tier, batch_kg),
         manufacturing_process=process,
         process_steps=steps,
         total_cycle_time_min=round(total_min, 1),

@@ -299,6 +299,9 @@ def _select_product_template(vertical, optimization_mode, input_text):
             return "solvent_degreaser"
         if re.search(r"ready[- ]to[- ]use|\brtu\b|spray bottle|trigger spray", text):
             return "hard_surface_cleaner"
+    if vertical == "personal_care" and re.search(r"\bconditioner\b", text) \
+            and not re.search(r"leave[- ]in|fabric", text):
+        return "rinse_off_conditioner"
     name = DEFAULT_TEMPLATE_BY_VERTICAL.get(vertical)
     return name if name in PRODUCT_TEMPLATES else None
 
