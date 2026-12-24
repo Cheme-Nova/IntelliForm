@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 from typing import Dict, Optional, List
 import pandas as pd
 import pulp
+from modules.lp_solver import solve as _lp_solve
 from modules.analytics import track
 
 
@@ -450,7 +451,7 @@ def _solve_vertical(db, max_cost, min_bio, min_perf, max_concentration, vertical
         if surf_names:
             prob += pulp.lpSum(vars_[n] for n in surf_names) >= 0.05
 
-    prob.solve(pulp.PULP_CBC_CMD(msg=0))
+    _lp_solve(prob)
     status = pulp.LpStatus[prob.status]
     blend = {}
     if status == "Optimal":
@@ -471,7 +472,7 @@ def _solve(db, max_cost, min_bio, min_perf, max_concentration=1.0):
     prob += pulp.lpSum(float(idx.loc[n, "Cost_USD_kg"]) * vars_[n] for n in names) <= max_cost
     prob += pulp.lpSum(float(idx.loc[n, "Bio_based_pct"]) * vars_[n] for n in names) >= min_bio
     prob += pulp.lpSum(float(idx.loc[n, "Performance_Score"]) * vars_[n] for n in names) >= min_perf
-    prob.solve(pulp.PULP_CBC_CMD(msg=0))
+    _lp_solve(prob)
     status = pulp.LpStatus[prob.status]
     blend = {}
     if status == "Optimal":

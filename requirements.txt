@@ -69,6 +69,7 @@ brightway2>=2.4
 
 # Optimization
 pulp>=2.7.0,<4             # PuLP 4 replaced the LpVariable API (lowBound/upBound) used by modules/optimizer.py
+highspy>=1.7.0              # LP solver where PuLP's bundled CBC can't run (Apple Silicon); see modules/lp_solver.py
 pymoo>=0.6.0                # NSGA-III Pareto; falls back to weighted-sum if unavailable
 
 # Visualization

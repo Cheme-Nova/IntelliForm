@@ -75,13 +75,18 @@ def _normalize_threshold(value, default_value):
     return round(numeric, 1)
 
 
-def _merge_constraints(parsed, constraints, vertical):
-    base_cost, base_bio, base_perf = get_vertical_constraints(
-        vertical,
-        parsed.max_cost,
-        parsed.min_bio,
-        parsed.min_perf,
-    )
+def _merge_constraints(parsed, constraints, vertical, vertical_floors=True):
+    """Merge request limits over defaults. With vertical_floors=False, limits the
+    request leaves out come from `parsed` rather than the vertical's minimums."""
+    if vertical_floors:
+        base_cost, base_bio, base_perf = get_vertical_constraints(
+            vertical,
+            parsed.max_cost,
+            parsed.min_bio,
+            parsed.min_perf,
+        )
+    else:
+        base_cost, base_bio, base_perf = parsed.max_cost, parsed.min_bio, parsed.min_perf
     constraints = constraints or {}
     max_cost = float(constraints.get("max_cost", base_cost))
     min_bio = _normalize_threshold(constraints.get("min_bio"), base_bio)
