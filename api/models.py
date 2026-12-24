@@ -1,5 +1,5 @@
 from pydantic import BaseModel, Field, model_validator
-from typing import Optional, List, Dict, Any
+from typing import Literal, Optional, List, Dict, Any
 
 LIMIT_FIELDS = ("max_cost", "min_bio", "min_perf")
 
@@ -56,6 +56,11 @@ class ParetoRequest(_LimitsRequest):
     # complete product (water, surfactants, ... in range). Set False for raw blends,
     # which are still safety-screened but are ingredient mixes, not products.
     require_complete_product: bool = True
+    # "auto": exact HiGHS MILP frontier for linear problems (functional systems,
+    # raw blends), NSGA-III for product templates. "exact" or "nsga3" forces one.
+    solver: Literal["auto", "exact", "nsga3"] = "auto"
+    # Credit synergistic surfactant pairs (regular-solution theory); exact solver only.
+    surfactant_synergy: bool = False
 
 class BayesianRequest(_LimitsRequest):
     vertical: str

@@ -309,12 +309,29 @@ _INTERACTIONS: List[Interaction] = [
 
     # ── PRESERVATIVE CONFLICTS ────────────────────────────────────────────────
     Interaction(
-        "parabens", "protein",
+        # "paraben", not "parabens": ingredient names are singular (Methylparaben).
+        "paraben", "protein",
         "MEDIUM",
         "Parabens can interact with protein-based ingredients, reducing preservative efficacy "
         "through binding. More pronounced with high molecular weight proteins.",
         "Increase paraben concentration or switch to broad-spectrum alternatives. "
         "Perform challenge testing per ISO 11930.",
+        vertical="personal_care",
+    ),
+    Interaction(
+        "paraben", "polysorbate|ceteareth-2|steareth-2|peg-40 hydrogenated castor|peg-60 hydrogenated castor",
+        "MEDIUM",
+        "High-HLB nonionic surfactants (polysorbates, ceteareth-20 type) take parabens into their micelles, "
+        "leaving too little free preservative in the water phase (micellar inactivation).",
+        "Raise the paraben level or add a booster, and confirm with challenge testing per ISO 11930.",
+    ),
+    Interaction(
+        "pyrithione",
+        "cetrimonium|behentrimonium|steartrimonium|benzalkonium|quaternium|guar hydroxypropyltrimonium",
+        "MEDIUM",
+        "Cationic conditioning agents and quats compete with zinc pyrithione particles for deposition and "
+        "can destabilise the ZPT dispersion, lowering anti-dandruff efficacy.",
+        "Keep cationic levels low in ZPT systems and verify ZPT deposition and dispersion stability.",
         vertical="personal_care",
     ),
     Interaction(

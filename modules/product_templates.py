@@ -213,6 +213,16 @@ def _phase(name, roles, lo, hi, required, max_ingredients=3, anchor=None, includ
     return p
 
 
+# Silicones, by name and by function label: a name-only list missed
+# "Bis-PEG-18 Methyl Ether Dimethyl Silane" (labelled "Silicone Humectant").
+_SILICONE_NAMES = [r"silicone", r"methicone", r"silox", r"silane", r"silyl", r"siloxy"]
+_SILICONE_FUNCTIONS = [r"silicone"]
+# Cationic surfactants (alkyl quats, amidoamines, esterquats) form the lamellar
+# gel network with fatty alcohols; cationic polymers (guar, polyquaternium)
+# deposit but cannot build it, so they are additives, not the anchor.
+_CATIONIC_SURFACTANT = [r"(?:cet|behen|stear|cetear)trimonium", r"amidopropyl dimethylamine", r"esterquat"]
+_FATTY_ALCOHOL = [r"\b(?:cetyl|stearyl|cetearyl|behenyl) alcohol"]
+
 _PRESERVATIVE = _phase("Preservative", ["preservative", "booster"], 0.5, 1.5, True, max_ingredients=2,
                        anchor=(["preservative"], 0.5))
 _PH = _phase("pH adjuster", ["ph_adjuster", "chelator"], 0.0, 0.5, False, max_ingredients=2)
@@ -282,6 +292,37 @@ PRODUCT_TEMPLATES: Dict[str, dict] = {
             deepcopy(_PRESERVATIVE),
             _phase("Actives", ["active"], 0.0, 1.0, False, max_ingredients=2),
             deepcopy(_PH),
+        ],
+    },
+    "rinse_off_conditioner": {
+        "product_type": "rinse_off_conditioner",
+        "label": "Rinse-off hair conditioner (silicone-free)",
+        "vertical": "personal_care",
+        "qs_phase": "Water",
+        "process": "emulsification",
+        "water_based": True,
+        # Acidic, so the hair surface stays cationic-receptive and the amidoamine
+        # is protonated.
+        "target_ph": 4.0,
+        "exclude_name_patterns": _SILICONE_NAMES,
+        "exclude_function_patterns": _SILICONE_FUNCTIONS,
+        "phases": [
+            _phase("Water", ["water"], 75.0, 92.0, True, max_ingredients=1),
+            _phase("Cationic surfactant", ["conditioning"], 1.0, 3.0, True, max_ingredients=2,
+                   include=_CATIONIC_SURFACTANT),
+            # Fatty alcohols are tagged thickener or (behenyl) oil; either way they
+            # belong here, not in the oil phase.
+            _phase("Fatty alcohol", ["thickener", "oil"], 3.0, 8.0, True, max_ingredients=2,
+                   include=_FATTY_ALCOHOL),
+            _phase("Conditioning oils / esters", ["oil"], 0.0, 3.0, False, max_ingredients=2,
+                   exclude=_FATTY_ALCOHOL),
+            # Cationic polymers, proteins, panthenol
+            _phase("Conditioning additives", ["conditioning"], 0.0, 1.0, False, max_ingredients=2,
+                   exclude=_CATIONIC_SURFACTANT),
+            _phase("Humectant", ["humectant"], 0.0, 3.0, False, max_ingredients=2),
+            deepcopy(_PRESERVATIVE),
+            _phase("pH adjuster", ["ph_adjuster", "chelator"], 0.05, 0.5, True, max_ingredients=2,
+                   anchor=(["ph_adjuster"], 0.5)),
         ],
     },
 }
@@ -596,12 +637,20 @@ def default_template_for(vertical: Optional[str]) -> Optional[dict]:
 
 
 def template_pool(pool: pd.DataFrame, template: dict) -> Tuple[pd.DataFrame, List[str]]:
-    """Drop ingredients the template excludes by name (e.g. sulfates)."""
+    """Drop ingredients the template excludes by name (e.g. sulfates) or by
+    function label (e.g. any 'Silicone ...' function)."""
+    drop = pd.Series(False, index=pool.index)
     pats = template.get("exclude_name_patterns") or []
-    if not pats:
+    if pats:
+        drop |= pool["Ingredient"].astype(str).str.contains("|".join(pats), case=False, regex=True)
+    fpats = template.get("exclude_function_patterns") or []
+    if fpats:
+        rx = "|".join(fpats)
+        for col in ("Primary_Function", "Secondary_Function", "Function"):
+            if col in pool.columns:
+                drop |= pool[col].fillna("").astype(str).str.contains(rx, case=False, regex=True)
+    if not drop.any():
         return pool, []
-    rx = re.compile("|".join(pats), re.I)
-    drop = pool["Ingredient"].astype(str).str.contains(rx)
     return pool[~drop], sorted(pool.loc[drop, "Ingredient"].tolist())
 
 

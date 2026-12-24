@@ -38,7 +38,7 @@ def test_templates_are_consistent():
         qs = next(p for p in t["phases"] if p["name"] == t["qs_phase"])
         assert lo + qs["min_pct"] <= 100, f"{name}: phase minimums exceed 100%"
     assert {t["product_type"] for t in list_templates("personal_care")} == {
-        "ow_cream", "ow_lotion", "sulfate_free_shampoo"}
+        "ow_cream", "ow_lotion", "sulfate_free_shampoo", "rinse_off_conditioner"}
     assert get_template("nope") is None
 
 
@@ -99,6 +99,44 @@ def test_shampoo_is_sulfate_free():
     for sol in r.frontier:
         assert not any("Sulfate" in k for k in sol.blend), sol.blend
         assert sol.function_coverage["Primary surfactant"]["status"] == "met"
+
+
+@pytest.fixture(scope="module")
+def conditioner():
+    return run_pareto_optimization(PC, 999.0, 0.0, 0.0, vertical="personal_care",
+                                   product_template="rinse_off_conditioner")
+
+
+def test_conditioner_is_silicone_free(conditioner):
+    r = conditioner
+    assert r.success and r.frontier, r.error_msg
+    excluded = next(n for n in r.notes if n.startswith("Excluded by rinse_off_conditioner"))
+    # Caught by function label, not by name
+    assert "Bis-PEG-18 Methyl Ether Dimethyl Silane" in excluded
+    sil = PC[PC["Primary_Function"].fillna("").str.contains("silicone", case=False)
+             | PC["Ingredient"].str.contains("methicone|silox|silane|silicone", case=False)]["Ingredient"]
+    for sol in r.frontier:
+        assert not set(sol.blend) & set(sil), sol.blend
+
+
+def test_conditioner_has_cationic_surfactant_and_fatty_alcohol(conditioner):
+    t = get_template("rinse_off_conditioner")
+    ranges = {p["name"]: p for p in t["phases"]}
+    for sol in conditioner.frontier:
+        for ph, c in sol.function_coverage.items():
+            if ranges[ph]["required"]:
+                assert c["status"] == "met", (ph, c, sol.blend)
+        cat = sol.phase_breakdown["Cationic surfactant"]
+        assert cat and not any("Guar" in k or "Polyquaternium" in k for k in cat), cat
+        assert all("Alcohol" in k for k in sol.phase_breakdown["Fatty alcohol"])
+        assert not any("Alcohol" in k for k in sol.phase_breakdown.get("Conditioning oils / esters", {}))
+
+
+def test_function_exclusion_drops_silicone_labels():
+    from modules.product_templates import template_pool
+    pool, dropped = template_pool(PC, get_template("rinse_off_conditioner"))
+    assert "Magnesium Aluminum Silicate" in set(pool["Ingredient"])  # a silicate, not a silicone
+    assert "PEG-12 Dimethicone" in dropped
 
 
 # ── Acceptance: Run 2 without a template ─────────────────────────────────────
