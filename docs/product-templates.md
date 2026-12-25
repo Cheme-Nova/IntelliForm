@@ -113,7 +113,7 @@ The O/W cream request below (max $10/kg, at least 80% bio-based, no ethoxylates)
 | macOS ARM | unpinned (pymoo 0.6.2, numpy 2.4.6, pandas 3.1.2) | 23 | $2.36/kg, performance 79.3 |
 | Render, Linux x86 | pinned | 25 | $4.15/kg, performance 80.2 |
 
-Send the limits inside `constraints` (`{"constraints": {"max_cost": 10, "min_bio": 80, "min_perf": 0}}`) or at the top level (`{"max_cost": 10, "min_bio": 80, "min_perf": 0}`); both work on the Pareto, Bayesian and MOBO endpoints. A limit given in both places with different values is rejected with a 422. Limits you leave out take the vertical's defaults.
+Send the limits inside `constraints` (`{"constraints": {"max_cost": 10, "min_bio": 80, "min_perf": 0}}`) or at the top level (`{"max_cost": 10, "min_bio": 80, "min_perf": 0}`); both work on the Pareto, Bayesian and MOBO endpoints. A limit given in both places with different values is rejected with a 422. On the Pareto endpoint, limits you leave out are open (no cost cap, `min_bio` 0, `min_perf` 0), so the frontier covers the whole trade-off. On the Bayesian and MOBO endpoints they take the vertical's defaults.
 
 When you upgrade these libraries, change them together in `constraints.txt` and rerun the Dec 11 comparison, since recommended blends will change.
 

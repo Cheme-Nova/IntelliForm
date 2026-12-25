@@ -192,3 +192,22 @@ class TestIngredientDB:
         df = pd.read_csv(os.path.join(os.path.dirname(__file__), '..', 'data', 'ingredients_db.csv'))
         valid = {'Green', 'Amber', 'Red'}
         assert df['REACH_Flag'].isin(valid).all(), f"Invalid REACH flags found"
+
+
+def test_lp_solver_falls_back_to_highs_when_cbc_cannot_run(monkeypatch):
+    import pulp
+    from modules import lp_solver
+
+    def broken_cbc():
+        raise OSError("Bad CPU type in executable")
+
+    monkeypatch.setattr(lp_solver, "_FACTORY", None)
+    monkeypatch.setattr(lp_solver, "SOLVER_NAME", None)
+    monkeypatch.setattr(lp_solver, "_cbc", broken_cbc)
+    prob = pulp.LpProblem("t", pulp.LpMinimize)
+    x = pulp.LpVariable("x", lowBound=0, upBound=1)
+    prob += x
+    prob += x >= 0.25
+    lp_solver.solve(prob)
+    assert lp_solver.SOLVER_NAME == "HiGHS"
+    assert abs(pulp.value(x) - 0.25) < 1e-6

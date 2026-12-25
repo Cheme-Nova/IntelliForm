@@ -42,3 +42,40 @@ def test_api_applies_top_level_limits():
     )
     assert r.status_code == 422
     assert "min_bio given twice" in r.text
+
+
+def _pareto_limits(monkeypatch, body):
+    """POST to the pareto endpoint and return the (max_cost, min_bio, min_perf) the optimizer got."""
+    from fastapi.testclient import TestClient
+    import api.main as main_module
+    import modules.pareto_optimizer as po
+
+    seen = {}
+
+    def fake_run(db, max_cost, min_bio, min_perf, **kwargs):
+        seen["limits"] = (max_cost, min_bio, min_perf)
+        return po.ParetoResult(success=False, frontier=[], recommended=None, n_solutions=0,
+                               backend="stub", error_msg="stub")
+
+    monkeypatch.setattr(po, "run_pareto_optimization", fake_run)
+    assert TestClient(main_module.app).post("/api/v1/optimize/pareto", json=body).status_code == 200
+    return seen["limits"]
+
+
+def test_pareto_limits_left_out_are_open(monkeypatch):
+    # personal_care's vertical minimums (95% bio, perf 82) used to be applied here,
+    # which no rinse-off conditioner can reach.
+    assert _pareto_limits(monkeypatch, {"vertical": "personal_care"}) == (999.0, 0.0, 0.0)
+
+
+def test_pareto_limits_given_are_kept(monkeypatch):
+    body = {"vertical": "personal_care", "constraints": {"max_cost": 10, "min_bio": 80}, "min_perf": 70}
+    assert _pareto_limits(monkeypatch, body) == (10.0, 80.0, 70.0)
+
+
+def test_merge_constraints_keeps_vertical_floors_by_default():
+    from api.controller import _merge_constraints
+
+    parsed = type("Parsed", (), {"max_cost": 999.0, "min_bio": 0.0, "min_perf": 0.0})()
+    _, min_bio, min_perf = _merge_constraints(parsed, {}, "personal_care")
+    assert min_bio > 0 and min_perf > 0

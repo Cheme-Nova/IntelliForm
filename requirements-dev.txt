@@ -9,6 +9,7 @@ scikit-learn>=1.3.0
 rdkit>=2023.9.1
 pymoo>=0.6.0
 pulp>=2.7.0,<4
+highspy>=1.7.0            # LP solver where PuLP's bundled CBC binary can't run (Apple Silicon); see modules/lp_solver.py
 streamlit>=1.32.0
 plotly>=5.18.0
 fastapi>=0.115.0

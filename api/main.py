@@ -247,10 +247,13 @@ def optimize_pareto(req: ParetoRequest):
         filtered_db = filter_db_by_vertical(db, vertical)
         # Same exclusion matching as /formulate, so "bleach" also drops hypochlorite etc.
         filtered_db, _ = apply_exclusions(filtered_db, req.exclude_ingredients or [])
+        # A frontier spans the trade-off, so limits left out are open (no cost cap,
+        # 0% bio, 0 performance) rather than the vertical's single-formula minimums.
         max_cost, min_bio, min_perf = _merge_constraints(
             type("Parsed", (), {"max_cost": 999.0, "min_bio": 0.0, "min_perf": 0.0})(),
             req.constraints,
             vertical,
+            vertical_floors=False,
         )
         product_template = req.product_template
         if not product_template and not req.target_function and req.require_complete_product:

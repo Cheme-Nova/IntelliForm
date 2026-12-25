@@ -659,6 +659,7 @@ def _run_weighted_sum(
     Works without pymoo. Produces n_points non-dominated blends.
     """
     import pulp
+    from modules.lp_solver import solve as _lp_solve
 
     names = db["Ingredient"].tolist()
     idx = db.set_index("Ingredient")
@@ -697,7 +698,7 @@ def _run_weighted_sum(
         prob += pulp.lpSum(costs_[nm] * v[nm] for nm in names) <= max_cost
         prob += pulp.lpSum(bios_[nm]  * v[nm] for nm in names) >= min_bio
         prob += pulp.lpSum(perfs_[nm] * v[nm] for nm in names) >= min_perf
-        prob.solve(pulp.PULP_CBC_CMD(msg=0))
+        _lp_solve(prob)
 
         if pulp.LpStatus[prob.status] != "Optimal":
             continue
