@@ -433,7 +433,7 @@ def _get_supabase():
     if not SUPABASE_OK:
         return None
     url = os.environ.get("SUPABASE_URL",      "")
-    key = os.environ.get("SUPABASE_ANON_KEY", "")
+    key = os.environ.get("SUPABASE_SERVICE_ROLE_KEY", "") or os.environ.get("SUPABASE_ANON_KEY", "")
     if url and key:
         try:
             return create_client(url, key)

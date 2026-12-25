@@ -1,0 +1,27 @@
+name: Keep supplier database awake
+
+# Supabase free projects pause after ~7 days without activity, and Render's
+# free instance sleeps after 15 minutes. Every 3 days this wakes the API and
+# makes it read the supplier listings from Supabase, which counts as activity.
+on:
+  schedule:
+    - cron: "17 14 */3 * *"   # every 3 days, 14:17 UTC
+  workflow_dispatch:           # also lets you run it by hand from the Actions tab
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Wake API and read supplier listings
+        run: |
+          for i in 1 2 3 4 5; do
+            code=$(curl -s -o /tmp/out.json -w "%{http_code}" --max-time 120 \
+              -X POST https://intelliform-4x48.onrender.com/api/v1/supply-chain/risk \
+              -H "Content-Type: application/json" \
+              -d '{"blend":{"Glycerin":100}}')
+            echo "Attempt $i: HTTP $code"
+            if [ "$code" = "200" ]; then cat /tmp/out.json; exit 0; fi
+            sleep 30
+          done
+          echo "API did not respond with 200"; exit 1

@@ -75,7 +75,8 @@ def _get_client() -> Optional[Any]:
     if not SUPABASE_OK:
         return None
     url  = os.getenv("SUPABASE_URL", "")
-    key  = os.getenv("SUPABASE_ANON_KEY", "")
+    # Server-side: prefer the service-role key so these tables can keep RLS on.
+    key  = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "") or os.getenv("SUPABASE_ANON_KEY", "")
     if not url or not key:
         return None
     try:

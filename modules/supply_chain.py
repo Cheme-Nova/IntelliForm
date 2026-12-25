@@ -2,12 +2,12 @@
 modules/supply_chain.py
 Supplier marketplace + supply-chain risk intelligence for IntelliForm.
 
-Supplier keys:  ifs_ prefix (44 chars, url-safe base64 of 32 bytes)
-Storage:        Supabase table supplier_store (if configured), else
-                /tmp/intelliform_suppliers.json + /tmp/intelliform_listings.json
-Auth header:    X-Supplier-Key on supplier-facing endpoints
-
-Supplier lifecycle:  register (pending) → admin approve (active) → gets ifs_ key
+Storage:        Supabase tables suppliers + supplier_listings (read-only here; see
+                migrations/002_supplier_portal.sql), else /tmp JSON files for local use
+Supplier lifecycle (production):
+    apply on chemenova.com/suppliers (Supabase Auth account, status pending)
+    → admin sets status = approved in Supabase → supplier signs in to the portal
+The register/approve/ifs_ key functions below remain for local/Streamlit use only.
 """
 from __future__ import annotations
 
@@ -103,34 +103,50 @@ class SupplyRiskReport:
 
 # ── Persistence ───────────────────────────────────────────────────────────────
 
-# Storage: Supabase table `supplier_store` when SUPABASE_URL + a key are set
-# (survives Render restarts), otherwise the /tmp JSON files (lost on restart).
+# Storage
+#   Production: Supabase tables `suppliers` and `supplier_listings`
+#   (migrations/002_supplier_portal.sql). Suppliers apply, sign in and manage their own
+#   rows from the supplier portal (chemenova.com/suppliers/portal) through Supabase Auth
+#   and row-level security. This module only READS them, with the service-role key, to
+#   power pricing and supply-risk scoring. Approved suppliers map to status "active".
 #
-#   create table if not exists supplier_store (
-#     key text primary key, data jsonb not null default '[]'::jsonb,
-#     updated_at timestamptz default now());
-#   alter table supplier_store enable row level security;   -- only the service key can read/write
+#   Local development / Streamlit without SUPABASE_SERVICE_ROLE_KEY: falls back to the
+#   /tmp JSON files above (lost on restart).
+
+_SB_CLIENT = None
+_CACHE_TTL_S = 30.0
+_cache: Dict[str, Tuple[float, list]] = {}
+
 
 def _supabase():
+    """Service-role Supabase client, or None when not configured."""
+    global _SB_CLIENT
+    if _SB_CLIENT is not None:
+        return _SB_CLIENT
     url = os.getenv("SUPABASE_URL", "")
-    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "") or os.getenv("SUPABASE_ANON_KEY", "")
+    key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
     if not url or not key:
         return None
     try:
         from supabase import create_client
-        return create_client(url, key)
-    except Exception:
+        _SB_CLIENT = create_client(url, key)
+    except Exception as exc:
+        print(f"[supply_chain] Supabase client unavailable: {exc}")
         return None
+    return _SB_CLIENT
 
 
-def _read_store(key: str, path: str) -> list:
-    client = _supabase()
-    if client is not None:
-        try:
-            res = client.table("supplier_store").select("data").eq("key", key).execute()
-            return res.data[0]["data"] if res.data else []
-        except Exception as exc:
-            print(f"[supply_chain] Supabase read failed for {key}: {exc}")
+def _cached(name: str, loader):
+    hit = _cache.get(name)
+    now = time.time()
+    if hit and now - hit[0] < _CACHE_TTL_S:
+        return hit[1]
+    rows = loader()
+    _cache[name] = (now, rows)
+    return rows
+
+
+def _read_json(path: str) -> list:
     if not os.path.exists(path):
         return []
     try:
@@ -140,14 +156,7 @@ def _read_store(key: str, path: str) -> list:
         return []
 
 
-def _write_store(key: str, path: str, rows: list) -> None:
-    client = _supabase()
-    if client is not None:
-        try:
-            client.table("supplier_store").upsert({"key": key, "data": rows}).execute()
-            return
-        except Exception as exc:
-            print(f"[supply_chain] Supabase write failed for {key}: {exc}")
+def _write_json(path: str, rows: list) -> None:
     try:
         with open(path, "w") as f:
             json.dump(rows, f, indent=2)
@@ -155,26 +164,98 @@ def _write_store(key: str, path: str, rows: list) -> None:
         pass
 
 
+def _supplier_from_row(r: dict) -> SupplierProfile:
+    return SupplierProfile(
+        id=r["id"],
+        name=r.get("company_name") or "",
+        email=r.get("contact_email") or "",
+        country=r.get("country") or "",
+        certifications=r.get("certifications") or [],
+        status="active" if r.get("status") == "approved" else (r.get("status") or "pending"),
+        api_key_hash="",
+        api_key_prefix="",
+        joined_at=str(r.get("created_at") or ""),
+        description=r.get("description") or "",
+    )
+
+
+def _listing_from_row(r: dict) -> SupplierListing:
+    sup = r.get("suppliers") or {}
+    return SupplierListing(
+        id=r["id"],
+        supplier_id=r["supplier_id"],
+        supplier_name=sup.get("company_name") or "",
+        ingredient_name=r["ingredient_name"],
+        price_per_kg=float(r["price_per_kg"]),
+        currency=r.get("currency") or "USD",
+        moq_kg=float(r.get("moq_kg") or 0),
+        lead_time_days=int(r.get("lead_time_days") or 0),
+        availability=r.get("availability") or "in_stock",
+        certifications=r.get("certifications") or [],
+        valid_until=str(r["valid_until"]) if r.get("valid_until") else None,
+        created_at=str(r.get("created_at") or ""),
+        updated_at=str(r.get("updated_at") or ""),
+    )
+
+
 def _load_suppliers() -> List[SupplierProfile]:
+    client = _supabase()
+    if client is not None:
+        def load():
+            try:
+                res = client.table("suppliers").select(
+                    "id,company_name,contact_email,country,certifications,status,created_at,description"
+                ).execute()
+                return [_supplier_from_row(r) for r in (res.data or [])]
+            except Exception as exc:
+                print(f"[supply_chain] Supabase suppliers read failed: {exc}")
+                return []
+        return _cached("suppliers", load)
     try:
-        return [SupplierProfile(**r) for r in _read_store("suppliers", _SUPPLIERS_PATH)]
+        return [SupplierProfile(**r) for r in _read_json(_SUPPLIERS_PATH)]
     except Exception:
         return []
-
-
-def _save_suppliers(suppliers: List[SupplierProfile]) -> None:
-    _write_store("suppliers", _SUPPLIERS_PATH, [asdict(x) for x in suppliers])
 
 
 def _load_listings() -> List[SupplierListing]:
+    """Listings of approved suppliers only."""
+    client = _supabase()
+    if client is not None:
+        def load():
+            try:
+                res = (
+                    client.table("supplier_listings")
+                    .select("*, suppliers!inner(company_name,status)")
+                    .eq("suppliers.status", "approved")
+                    .execute()
+                )
+                return [_listing_from_row(r) for r in (res.data or [])]
+            except Exception as exc:
+                print(f"[supply_chain] Supabase listings read failed: {exc}")
+                return []
+        return _cached("listings", load)
     try:
-        return [SupplierListing(**r) for r in _read_store("listings", _LISTINGS_PATH)]
+        return [SupplierListing(**r) for r in _read_json(_LISTINGS_PATH)]
     except Exception:
         return []
 
 
+def _require_local_store() -> None:
+    if _supabase() is not None:
+        raise RuntimeError(
+            "Suppliers are managed in Supabase. Apply and manage listings at "
+            "https://chemenova.com/suppliers; approve in Supabase → suppliers."
+        )
+
+
+def _save_suppliers(suppliers: List[SupplierProfile]) -> None:
+    _require_local_store()
+    _write_json(_SUPPLIERS_PATH, [asdict(x) for x in suppliers])
+
+
 def _save_listings(listings: List[SupplierListing]) -> None:
-    _write_store("listings", _LISTINGS_PATH, [asdict(x) for x in listings])
+    _require_local_store()
+    _write_json(_LISTINGS_PATH, [asdict(x) for x in listings])
 
 
 # ── Email notifications (Resend free tier, HTTPS so Render free can send) ─────
