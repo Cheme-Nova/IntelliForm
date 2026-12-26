@@ -139,6 +139,27 @@ def test_function_exclusion_drops_silicone_labels():
     assert "PEG-12 Dimethicone" in dropped
 
 
+SYNTHETIC_POLYMERS = ["Carbomer 940", "Carbomer 980", "Acrylates/C10-30 Crosspolymer",
+                      "Sodium Acrylate/Sodium Acryloyl Dimethyl Taurate Copolymer", "Polyquaternium-7"]
+PLANT_POLYMERS = ["Polyquaternium-10", "Guar Hydroxypropyltrimonium Chloride", "Xanthan Gum",
+                  "Hydroxyethyl Cellulose", "Sodium Hyaluronate Crosspolymer",
+                  "Cassia Hydroxypropyltrimonium Chloride", "Starch Hydroxypropyltrimonium Chloride"]
+
+
+def test_conditioner_drops_synthetic_polymers_keeps_plant_polymers():
+    from modules.product_templates import template_pool
+    pool, dropped = template_pool(PC, get_template("rinse_off_conditioner"))
+    kept = set(pool["Ingredient"])
+    assert set(SYNTHETIC_POLYMERS) <= set(dropped)
+    assert not set(SYNTHETIC_POLYMERS) & kept
+    assert set(PLANT_POLYMERS) <= kept
+
+
+def test_conditioner_frontier_has_no_synthetic_polymers(conditioner):
+    for sol in conditioner.frontier:
+        assert not set(sol.blend) & set(SYNTHETIC_POLYMERS), sol.blend
+
+
 # ── Acceptance: Run 2 without a template ─────────────────────────────────────
 
 def test_no_template_scores_against_default_and_caps():
