@@ -217,6 +217,15 @@ def _phase(name, roles, lo, hi, required, max_ingredients=3, anchor=None, includ
 # "Bis-PEG-18 Methyl Ether Dimethyl Silane" (labelled "Silicone Humectant").
 _SILICONE_NAMES = [r"silicone", r"methicone", r"silox", r"silane", r"silyl", r"siloxy"]
 _SILICONE_FUNCTIONS = [r"silicone"]
+# Fully synthetic polymers (carbomers, acrylates, synthetic polyquaterniums,
+# plastics) for silicone-free / microplastic-free briefs. Plant polymers (gums,
+# cellulose ethers, cationic guar, cassia and starch) and cellulose-based
+# Polyquaternium-10 stay; ethoxylates have their own exclude_ethoxylates switch.
+_SYNTHETIC_POLYMER_NAMES = [r"carbomer", r"acrylat", r"acryloyl", r"acrylamide",
+                            r"polyquaternium-(?!10\b)\d+", r"\bnylon",
+                            r"polyethylene\b(?!\s+glycol)", r"polypropylene\b(?!\s+glycol)",
+                            r"polystyrene", r"polyvinyl", r"vinylpyrrolidone", r"\bpvp\b",
+                            r"polyurethane"]
 # Cationic surfactants (alkyl quats, amidoamines, esterquats) form the lamellar
 # gel network with fatty alcohols; cationic polymers (guar, polyquaternium)
 # deposit but cannot build it, so they are additives, not the anchor.
@@ -296,7 +305,7 @@ PRODUCT_TEMPLATES: Dict[str, dict] = {
     },
     "rinse_off_conditioner": {
         "product_type": "rinse_off_conditioner",
-        "label": "Rinse-off hair conditioner (silicone-free)",
+        "label": "Rinse-off hair conditioner (silicone- and synthetic-polymer-free)",
         "vertical": "personal_care",
         "qs_phase": "Water",
         "process": "emulsification",
@@ -304,7 +313,7 @@ PRODUCT_TEMPLATES: Dict[str, dict] = {
         # Acidic, so the hair surface stays cationic-receptive and the amidoamine
         # is protonated.
         "target_ph": 4.0,
-        "exclude_name_patterns": _SILICONE_NAMES,
+        "exclude_name_patterns": _SILICONE_NAMES + _SYNTHETIC_POLYMER_NAMES,
         "exclude_function_patterns": _SILICONE_FUNCTIONS,
         "phases": [
             _phase("Water", ["water"], 75.0, 92.0, True, max_ingredients=1),
