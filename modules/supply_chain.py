@@ -217,6 +217,24 @@ def _load_suppliers() -> List[SupplierProfile]:
         return []
 
 
+STALE_LISTING_DAYS = 180   # the supplier portal tells suppliers about this cut-off
+
+
+def _is_current(r: dict) -> bool:
+    """Hide listings a supplier has not confirmed within STALE_LISTING_DAYS."""
+    raw = r.get("last_confirmed_at")
+    if not raw:
+        return True
+    try:
+        from datetime import datetime, timezone
+        ts = datetime.fromisoformat(str(raw).replace("Z", "+00:00"))
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        return (datetime.now(timezone.utc) - ts).days <= STALE_LISTING_DAYS
+    except Exception:
+        return True
+
+
 def _load_listings() -> List[SupplierListing]:
     """Listings of approved suppliers only."""
     client = _supabase()
@@ -229,7 +247,7 @@ def _load_listings() -> List[SupplierListing]:
                     .eq("suppliers.status", "approved")
                     .execute()
                 )
-                return [_listing_from_row(r) for r in (res.data or [])]
+                return [_listing_from_row(r) for r in (res.data or []) if _is_current(r)]
             except Exception as exc:
                 print(f"[supply_chain] Supabase listings read failed: {exc}")
                 return []
